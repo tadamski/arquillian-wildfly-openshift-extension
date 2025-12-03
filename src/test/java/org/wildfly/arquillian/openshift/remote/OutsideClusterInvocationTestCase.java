@@ -27,7 +27,8 @@ public class OutsideClusterInvocationTestCase {
     }
 
     @Test
-    public void test() {
+    public void test() throws Exception {
+        Thread.sleep(3000);
         Client client = ClientBuilder.newClient();
         String result = client.target("http://service-route-wildfly-testsuite.apps-crc.testing/service").queryParam("param", "foo")
                 .request("text/plain").get(String.class);
