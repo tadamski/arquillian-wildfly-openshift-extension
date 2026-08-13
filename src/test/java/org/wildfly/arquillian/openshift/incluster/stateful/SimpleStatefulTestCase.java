@@ -17,6 +17,10 @@ import javax.naming.Context;
 import javax.naming.InitialContext;
 import javax.naming.NamingException;
 
+import org.wildfly.security.auth.client.AuthenticationConfiguration;
+import org.wildfly.security.auth.client.AuthenticationContext;
+import org.wildfly.security.auth.client.MatchRule;
+
 @RunWith(Arquillian.class)
 public class SimpleStatefulTestCase {
 
@@ -56,18 +60,26 @@ public class SimpleStatefulTestCase {
         }
     }
 
-    static public Object findServiceBean(String serviceName, String beanName) throws NamingException {
-        Hashtable<String, String> table = new Hashtable<>();
-        table.put(Context.INITIAL_CONTEXT_FACTORY, "org.wildfly.naming.client.WildFlyInitialContextFactory");
-        String providerUrl = "http://" + serviceName + "-haproxy." + Constants.OPENSHIFT_NAMESPACE
-                + ".svc.cluster.local:8080/wildfly-services";
-        table.put(Context.PROVIDER_URL, providerUrl);
-        table.put(Context.SECURITY_PRINCIPAL, PRINCIPAL);
-        table.put(Context.SECURITY_CREDENTIALS, PASSWORD);
+    static public Object findServiceBean(String serviceName, String beanName) throws Exception {
+        AuthenticationConfiguration authConfig = AuthenticationConfiguration.empty()
+                .useName(PRINCIPAL)
+                .usePassword(PASSWORD);
+        AuthenticationContext authContext = AuthenticationContext.empty()
+                .with(MatchRule.ALL, authConfig);
 
-        InitialContext ic = new InitialContext(table);
-        String beanQuery = "java:" + serviceName + "/" + beanName;
-        return ic.lookup(beanQuery);
+        return authContext.runCallable(() -> {
+            Hashtable<String, String> table = new Hashtable<>();
+            table.put(Context.INITIAL_CONTEXT_FACTORY, "org.wildfly.naming.client.WildFlyInitialContextFactory");
+            String providerUrl = "http://" + serviceName + "-haproxy." + Constants.OPENSHIFT_NAMESPACE
+                    + ".svc.cluster.local:8080/wildfly-services";
+            table.put(Context.PROVIDER_URL, providerUrl);
+            table.put(Context.SECURITY_PRINCIPAL, PRINCIPAL);
+            table.put(Context.SECURITY_CREDENTIALS, PASSWORD);
+
+            InitialContext ic = new InitialContext(table);
+            String beanQuery = "java:" + serviceName + "/" + beanName;
+            return ic.lookup(beanQuery);
+        });
     }
 
 }

@@ -14,6 +14,10 @@ import javax.naming.Context;
 import javax.naming.InitialContext;
 import javax.naming.NamingException;
 
+import org.wildfly.security.auth.client.AuthenticationConfiguration;
+import org.wildfly.security.auth.client.AuthenticationContext;
+import org.wildfly.security.auth.client.MatchRule;
+
 import org.jboss.arquillian.container.test.api.Deployment;
 import org.jboss.arquillian.container.test.api.OperateOnDeployment;
 import org.jboss.arquillian.junit.Arquillian;
@@ -91,16 +95,24 @@ public class StatelessFailoverTestCase {
                 COUNT, Collections.frequency(nodesAfterFailover, survivor));
     }
 
-    private Incrementor lookupStatelessBean() throws NamingException {
-        Hashtable<String, String> table = new Hashtable<>();
-        table.put(Context.INITIAL_CONTEXT_FACTORY, "org.wildfly.naming.client.WildFlyInitialContextFactory");
-        table.put(Context.PROVIDER_URL, "http://service-haproxy." + Constants.OPENSHIFT_NAMESPACE
-                + ".svc.cluster.local:8080/wildfly-services");
-        table.put(Context.SECURITY_PRINCIPAL, PRINCIPAL);
-        table.put(Context.SECURITY_CREDENTIALS, PASSWORD);
+    private Incrementor lookupStatelessBean() throws Exception {
+        AuthenticationConfiguration authConfig = AuthenticationConfiguration.empty()
+                .useName(PRINCIPAL)
+                .usePassword(PASSWORD);
+        AuthenticationContext authContext = AuthenticationContext.empty()
+                .with(MatchRule.ALL, authConfig);
 
-        InitialContext ic = new InitialContext(table);
-        return (Incrementor) ic.lookup("java:service/StatelessIncrementorBean!"
-                + Incrementor.class.getName());
+        return authContext.runCallable(() -> {
+            Hashtable<String, String> table = new Hashtable<>();
+            table.put(Context.INITIAL_CONTEXT_FACTORY, "org.wildfly.naming.client.WildFlyInitialContextFactory");
+            table.put(Context.PROVIDER_URL, "http://service-haproxy." + Constants.OPENSHIFT_NAMESPACE
+                    + ".svc.cluster.local:8080/wildfly-services");
+            table.put(Context.SECURITY_PRINCIPAL, PRINCIPAL);
+            table.put(Context.SECURITY_CREDENTIALS, PASSWORD);
+
+            InitialContext ic = new InitialContext(table);
+            return (Incrementor) ic.lookup("java:service/StatelessIncrementorBean!"
+                    + Incrementor.class.getName());
+        });
     }
 }
