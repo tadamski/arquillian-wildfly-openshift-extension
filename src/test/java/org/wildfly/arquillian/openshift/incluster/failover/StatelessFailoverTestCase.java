@@ -84,7 +84,6 @@ public class StatelessFailoverTestCase {
         for (int i = 0; i < COUNT; i++) {
             Result<Integer> result = bean.increment();
             nodesAfterFailover.add(result.getNode());
-            Thread.sleep(10);
         }
 
         System.out.println("SLSB after failover: " + nodesAfterFailover);
