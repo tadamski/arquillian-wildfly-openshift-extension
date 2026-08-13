@@ -24,6 +24,9 @@ import org.wildfly.arquillian.openshift.incluster.failover.bean.IncrementorBean;
 import org.wildfly.arquillian.openshift.incluster.failover.bean.Result;
 import org.wildfly.arquillian.openshift.incluster.failover.bean.StatefulIncrementorBean;
 import org.wildfly.arquillian.openshift.incluster.failover.bean.StatelessIncrementorBean;
+import org.wildfly.security.auth.client.AuthenticationConfiguration;
+import org.wildfly.security.auth.client.AuthenticationContext;
+import org.wildfly.security.auth.client.MatchRule;
 
 @RunWith(Arquillian.class)
 public class StatefulFailoverTestCase {
@@ -93,16 +96,24 @@ public class StatefulFailoverTestCase {
         }
     }
 
-    private Incrementor lookupStatefulBean() throws NamingException {
-        Hashtable<String, String> table = new Hashtable<>();
-        table.put(Context.INITIAL_CONTEXT_FACTORY, "org.wildfly.naming.client.WildFlyInitialContextFactory");
-        table.put(Context.PROVIDER_URL, "http://service-haproxy." + Constants.OPENSHIFT_NAMESPACE
-                + ".svc.cluster.local:8080/wildfly-services");
-        table.put(Context.SECURITY_PRINCIPAL, PRINCIPAL);
-        table.put(Context.SECURITY_CREDENTIALS, PASSWORD);
+    private Incrementor lookupStatefulBean() throws Exception {
+        AuthenticationConfiguration authConfig = AuthenticationConfiguration.empty()
+                .useName(PRINCIPAL)
+                .usePassword(PASSWORD);
+        AuthenticationContext authContext = AuthenticationContext.empty()
+                .with(MatchRule.ALL, authConfig);
 
-        InitialContext ic = new InitialContext(table);
-        return (Incrementor) ic.lookup("java:service/StatefulIncrementorBean!"
-                + Incrementor.class.getName() + "?stateful=true");
+        return authContext.runCallable(() -> {
+            Hashtable<String, String> table = new Hashtable<>();
+            table.put(Context.INITIAL_CONTEXT_FACTORY, "org.wildfly.naming.client.WildFlyInitialContextFactory");
+            table.put(Context.PROVIDER_URL, "http://service-haproxy." + Constants.OPENSHIFT_NAMESPACE
+                    + ".svc.cluster.local:8080/wildfly-services");
+            table.put(Context.SECURITY_PRINCIPAL, PRINCIPAL);
+            table.put(Context.SECURITY_CREDENTIALS, PASSWORD);
+
+            InitialContext ic = new InitialContext(table);
+            return (Incrementor) ic.lookup("java:service/StatefulIncrementorBean!"
+                    + Incrementor.class.getName() + "?stateful=true");
+        });
     }
 }

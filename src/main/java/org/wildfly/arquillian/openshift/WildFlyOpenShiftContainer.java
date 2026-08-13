@@ -299,11 +299,14 @@ public class WildFlyOpenShiftContainer implements DeployableContainer<WildFlyOpe
                         .upload(Path.of("target", serverDescriptor.getArchive().getName()));
                 if ((serverDescriptor.getPrincipal() != null) && (serverDescriptor.getPassword() != null)) {
                     log.info("Adding application user for pod " + deploymentName + "-" + i);
-                    client.pods().inNamespace(OPENSHIFT_NAMESPACE).withName(deploymentName + "-" + i)
+                    try (var execWatch = client.pods().inNamespace(OPENSHIFT_NAMESPACE).withName(deploymentName + "-" + i)
                             .writingOutput(baos).writingError(baos)
                             .exec(String.format("/opt/wildfly/bin/add-user.sh -a %s %s",
-                                    serverDescriptor.getPrincipal(), serverDescriptor.getPassword()).split(" "));
-                    System.out.println("BAJOBONGO DODAWANIE USERA "+baos.toString());
+                                    serverDescriptor.getPrincipal(), serverDescriptor.getPassword()).split(" "))) {
+                        int exitCode = execWatch.exitCode().get(30, TimeUnit.SECONDS);
+                        log.info("add-user.sh exit code for " + deploymentName + "-" + i + ": " + exitCode);
+                        System.out.println("BAJOBONGO DODAWANIE USERA "+baos.toString());
+                    }
                 }
             }
         }
