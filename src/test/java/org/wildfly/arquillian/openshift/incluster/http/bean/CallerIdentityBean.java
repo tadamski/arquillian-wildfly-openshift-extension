@@ -1,0 +1,24 @@
+package org.wildfly.arquillian.openshift.incluster.http.bean;
+
+import jakarta.annotation.Resource;
+import jakarta.ejb.Remote;
+import jakarta.ejb.SessionContext;
+import jakarta.ejb.Stateless;
+
+@Stateless
+@Remote(CallerIdentity.class)
+public class CallerIdentityBean implements CallerIdentity {
+
+    @Resource
+    private SessionContext ctx;
+
+    @Override
+    public String getCallerPrincipal() {
+        return ctx.getCallerPrincipal().getName();
+    }
+
+    @Override
+    public String getNodeName() {
+        return System.getProperty("jboss.node.name");
+    }
+}
