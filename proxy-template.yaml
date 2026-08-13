@@ -21,6 +21,12 @@ config: |
   backend server
     balance roundrobin
     mode http
+    option http-server-close
+    option redispatch
+    retries 3
+    timeout connect 1s
+    timeout check 1s
+    default-server inter 1s fall 2 rise 2 check
     log global
     stick-table type string len 36 size 1m expire 8h
     stick on cookie(JSESSIONID)

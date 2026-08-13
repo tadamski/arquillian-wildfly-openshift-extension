@@ -76,6 +76,11 @@ import com.github.dockerjava.core.command.PushImageResultCallback;
 import com.marcnuri.helm.Helm;
 import com.marcnuri.helm.InstallCommand;
 
+import io.fabric8.kubernetes.api.model.rbac.PolicyRuleBuilder;
+import io.fabric8.kubernetes.api.model.rbac.Role;
+import io.fabric8.kubernetes.api.model.rbac.RoleBinding;
+import io.fabric8.kubernetes.api.model.rbac.RoleBindingBuilder;
+import io.fabric8.kubernetes.api.model.rbac.RoleBuilder;
 import io.fabric8.kubernetes.client.Config;
 import io.fabric8.kubernetes.client.ConfigBuilder;
 import io.fabric8.kubernetes.client.KubernetesClientBuilder;
@@ -277,6 +282,7 @@ public class WildFlyOpenShiftContainer implements DeployableContainer<WildFlyOpe
         generateOperatorYaml(serverDescriptor);
         try (OpenShiftClient client = new KubernetesClientBuilder().withConfig(openShiftConfig).build()
                 .adapt(OpenShiftClient.class)) {
+            setupPodRbac(client);
             log.info("Deploying WildFlyServer for deployment " + deploymentName);
             client.load(
                     new FileInputStream(new File(
@@ -297,6 +303,7 @@ public class WildFlyOpenShiftContainer implements DeployableContainer<WildFlyOpe
                             .writingOutput(baos).writingError(baos)
                             .exec(String.format("/opt/wildfly/bin/add-user.sh -a %s %s",
                                     serverDescriptor.getPrincipal(), serverDescriptor.getPassword()).split(" "));
+                    System.out.println("BAJOBONGO DODAWANIE USERA "+baos.toString());
                 }
             }
         }
@@ -369,6 +376,27 @@ public class WildFlyOpenShiftContainer implements DeployableContainer<WildFlyOpe
         ic.call();
     }
 
+    private void setupPodRbac(OpenShiftClient client) {
+        String roleName = "test-pod-manager";
+        Role role = new RoleBuilder()
+                .withNewMetadata().withName(roleName).withNamespace(OPENSHIFT_NAMESPACE).endMetadata()
+                .withRules(new PolicyRuleBuilder()
+                        .withApiGroups("")
+                        .withResources("pods")
+                        .withVerbs("get", "list", "delete")
+                        .build())
+                .build();
+        client.rbac().roles().inNamespace(OPENSHIFT_NAMESPACE).createOrReplace(role);
+
+        RoleBinding binding = new RoleBindingBuilder()
+                .withNewMetadata().withName(roleName + "-binding").withNamespace(OPENSHIFT_NAMESPACE).endMetadata()
+                .withNewRoleRef().withApiGroup("rbac.authorization.k8s.io").withKind("Role").withName(roleName).endRoleRef()
+                .addNewSubject().withKind("ServiceAccount").withName("default").withNamespace(OPENSHIFT_NAMESPACE).endSubject()
+                .build();
+        client.rbac().roleBindings().inNamespace(OPENSHIFT_NAMESPACE).createOrReplace(binding);
+        log.info("Created RBAC role and binding for pod management in namespace " + OPENSHIFT_NAMESPACE);
+    }
+
     @SuppressWarnings("unchecked")
     private void generateProxyYaml(String deploymentName, int replicas) throws FileNotFoundException, IOException {
         log.info("Generating HAProxy Yaml for deployment " + deploymentName);
@@ -377,7 +405,7 @@ public class WildFlyOpenShiftContainer implements DeployableContainer<WildFlyOpe
         StringBuilder csb = new StringBuilder((String) data.get("config"));
         for (int i = 0; i < replicas; i++) {
             csb.append(String.format(
-                    "  server node%d {{ .Release.Name }}-%d.{{ .Release.Name }}-headless.%s.svc.cluster.local\n", i, i,
+                    "  server node%d {{ .Release.Name }}-%d.{{ .Release.Name }}-headless.%s.svc.cluster.local:8080 check\n", i, i,
                     OPENSHIFT_NAMESPACE));
         }
         data.put("config", csb.toString());
