@@ -16,6 +16,8 @@ import java.io.FileWriter;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URISyntaxException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
@@ -201,7 +203,8 @@ public class WildFlyOpenShiftContainer implements DeployableContainer<WildFlyOpe
     private boolean provisionServer(WildFlyServerDescriptor serverDescriptor)
             throws URISyntaxException, ProvisioningException, NoLocalRepositoryManagerException, IOException {
 
-        GalleonProvisioningConfig config = buildGalleonConfig(galleonBuilder, serverDescriptor.getLayers());
+        GalleonProvisioningConfig config = buildGalleonConfig(galleonBuilder, serverDescriptor.getLayers(),
+                serverDescriptor.getExcludedLayers());
         ProvisioningBuilder builder = galleonBuilder.newProvisioningBuilder(config);
 
         String serverName = serverDescriptor.getServerName();
@@ -217,12 +220,40 @@ public class WildFlyOpenShiftContainer implements DeployableContainer<WildFlyOpe
             try (Provisioning pm = builder.setInstallationHome(Path.of(serverName)).build()) {
                 pm.provision(config);
             }
+            if (serverDescriptor.getReplicas() > 1) {
+                configureJGroupsTcpPing(serverName);
+            }
             return true;
         }
     }
 
-    private GalleonProvisioningConfig buildGalleonConfig(GalleonBuilder galleonBuilder, Set<String> layersSet)
-            throws ProvisioningException, IOException {
+    private void configureJGroupsTcpPing(String serverName) throws IOException {
+        Path standaloneXml = Path.of(serverName, "standalone", "configuration", "standalone.xml");
+        if (!Files.exists(standaloneXml)) {
+            return;
+        }
+        String xml = Files.readString(standaloneXml, StandardCharsets.UTF_8);
+        if (!xml.contains("jgroups")) {
+            return;
+        }
+        xml = xml.replace(
+                "<channel name=\"ee\" stack=\"udp\"",
+                "<channel name=\"ee\" stack=\"tcp\"");
+        xml = xml.replace(
+                "<socket-protocol type=\"MPING\" socket-binding=\"jgroups-mping\"/>",
+                "<protocol type=\"TCPPING\">\n" +
+                "                    <property name=\"initial_hosts\">${env.JGROUPS_INITIAL_HOSTS}</property>\n" +
+                "                    <property name=\"port_range\">0</property>\n" +
+                "                </protocol>");
+        xml = xml.replace(
+                "${jboss.bind.address.private:127.0.0.1}",
+                "${jboss.bind.address.private:${jboss.bind.address:0.0.0.0}}");
+        Files.writeString(standaloneXml, xml, StandardCharsets.UTF_8);
+        log.info("Configured JGroups TCP stack with TCPPING for Kubernetes discovery");
+    }
+
+    private GalleonProvisioningConfig buildGalleonConfig(GalleonBuilder galleonBuilder, Set<String> layersSet,
+            Set<String> excludedLayersSet) throws ProvisioningException, IOException {
 
         // ugly hack - but wasn't able to find any point of integrating with surefire mojo/repository
         Properties mavenProperties = new Properties();
@@ -240,10 +271,9 @@ public class WildFlyOpenShiftContainer implements DeployableContainer<WildFlyOpe
         datasourcesPack.setLocation(String.format("org.wildfly:wildfly-datasources-galleon-pack:%s", datasourcesPackVersion));
         featurePacks.add(datasourcesPack);
 
-        List<String> layers = new ArrayList<>();
-        layers.addAll(layersSet);
+        List<String> layers = new ArrayList<>(layersSet);
 
-        List<String> excludedLayers = new ArrayList<>();
+        List<String> excludedLayers = new ArrayList<>(excludedLayersSet);
 
         Map<String, String> galleonOptions = new HashMap<>();
         galleonOptions.put("jboss-fork-embedded", "true");
@@ -363,8 +393,22 @@ public class WildFlyOpenShiftContainer implements DeployableContainer<WildFlyOpe
                 String.format("%s/%s/%s:latest", dockerClientConfig.getRegistryUrl(), OPENSHIFT_NAMESPACE,
                         serverDescriptor.getServerName()));
         specMap.put("replicas", serverDescriptor.getReplicas());
-        if (!serverDescriptor.getSystemProperties().isEmpty()) {
-            specMap.put("env", serverDescriptor.getSystemProperties());
+
+        List<Map<String, String>> envVars = new ArrayList<>(serverDescriptor.getSystemProperties());
+        if (serverDescriptor.getReplicas() > 1) {
+            StringBuilder initialHosts = new StringBuilder();
+            for (int i = 0; i < serverDescriptor.getReplicas(); i++) {
+                if (i > 0) initialHosts.append(",");
+                initialHosts.append(String.format("%s-%d.%s-headless.%s.svc.cluster.local[7600]",
+                        deploymentName, i, deploymentName, OPENSHIFT_NAMESPACE));
+            }
+            Map<String, String> jgroupsHosts = new HashMap<>();
+            jgroupsHosts.put("name", "JGROUPS_INITIAL_HOSTS");
+            jgroupsHosts.put("value", initialHosts.toString());
+            envVars.add(jgroupsHosts);
+        }
+        if (!envVars.isEmpty()) {
+            specMap.put("env", envVars);
         }
         FileWriter writer = new FileWriter(
                 String.format("target/%s-operator.yaml", deploymentName));

@@ -22,6 +22,7 @@ public class WildFlyServerDescriptor implements Descriptor {
     private final Archive<?> archive;
     private String deploymentName;
     private final Set<String> layers = new TreeSet<>();
+    private final Set<String> excludedLayers = new TreeSet<>();
     private final List<Map<String, String>> systemProperties = new ArrayList<>();
     private String configHash;
     private int replicas;
@@ -56,6 +57,10 @@ public class WildFlyServerDescriptor implements Descriptor {
         return layers;
     }
 
+    public Set<String> getExcludedLayers() {
+        return excludedLayers;
+    }
+
     public WildFlyServerDescriptor addSystemProperty(String name, String value) {
         Map<String, String> map = new HashMap<>();
         map.put("name", name);
@@ -80,6 +85,12 @@ public class WildFlyServerDescriptor implements Descriptor {
         for (String l : layers) {
             sb.append(l);
         }
+        if (!excludedLayers.isEmpty()) {
+            sb.append("-excluded-");
+            for (String l : excludedLayers) {
+                sb.append(l);
+            }
+        }
         String result = "";
         try {
             result = encodeSHA256(
@@ -95,6 +106,10 @@ public class WildFlyServerDescriptor implements Descriptor {
 
     public WildFlyServerDescriptor setReplicas(int replicas) {
         this.replicas = replicas;
+        if (replicas > 1) {
+            layers.add("ejb-dist-cache");
+            excludedLayers.add("ejb-local-cache");
+        }
         return this;
     }
 
