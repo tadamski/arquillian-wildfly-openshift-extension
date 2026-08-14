@@ -19,7 +19,7 @@ validating `wildfly-http-client` and `jboss-ejb-client` SNAPSHOT behavior behind
 | SimpleStatefulTestCase | passing |
 | SimpleExternalStatefulTestCase | passing |
 | LocalTransactionTestCase | passing |
-| StatefulFailoverTestCase | created, untested |
+| StatefulFailoverTestCase | passing |
 | StatelessFailoverTestCase | blocked on JSESSIONID protocol bug |
 | PassivationDisabledStatefulFailoverTestCase | created, untested |
 | ConcurrentStatefulFailoverTestCase | created, untested |
