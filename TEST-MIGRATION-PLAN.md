@@ -11,27 +11,44 @@ validating `wildfly-http-client` and `jboss-ejb-client` SNAPSHOT behavior behind
 - **ejb-http-openshift-poc** — 2 test classes (the original POC, now superseded by this extension)
 - **tests-transactions** — 60 crash recovery test classes (Byteman-based, JPA/JMS/JCA)
 
-## What we have (17 tests)
+## What we have (17 tests across 9 classes)
+
+Tests are grouped by infrastructure profile to minimize pod provisioning time.
+The extension's `deploy()` is idempotent — subsequent test classes reuse existing pods.
+
+### ClusterTests (suite — 11 non-destructive tests, 1 deploy cycle)
+
+| Test method | Status |
+|-------------|--------|
+| testSimpleStatefulStickiness | passing |
+| testStatelessInvocation | created, untested |
+| testStatefulInvocation | created, untested |
+| testCallerPrincipalPropagation | created, untested |
+| testTxAffinityAndRelease | created, untested |
+| testTxCommit | created, untested |
+| testTxRollback | created, untested |
+| testSessionSurvivesTxCommit | created, untested |
+| testTxAffinityDoesNotLeak | created, untested |
+| testMixedBeanAffinity | created, untested |
+| testSequentialTxIndependence | created, untested |
+
+### Destructive tests (individual classes, reuse pods via idempotent deploy)
 
 | Test | Status |
 |------|--------|
-| OutsideClusterInvocationTestCase | passing |
-| SimpleStatefulTestCase | passing |
-| SimpleExternalStatefulTestCase | passing |
-| LocalTransactionTestCase | passing |
 | StatefulFailoverTestCase | passing |
 | StatelessFailoverTestCase | blocked on JSESSIONID protocol bug |
 | PassivationDisabledStatefulFailoverTestCase | created, untested |
 | ConcurrentStatefulFailoverTestCase | created, untested |
-| HttpEjbInvocationTestCase | created, untested |
-| HttpSecurityIdentityTestCase | created, untested |
-| TransactionAffinityStatelessTestCase | created, untested |
 | TransactionAffinityStatefulTestCase | created, untested |
-| UserTransactionHttpTestCase | created, untested |
-| TxEndsSessionStaysTestCase | created, untested |
-| TxEndsSLSBRedistributesTestCase | created, untested |
-| MixedBeanTxAffinityTestCase | created, untested |
-| SequentialTxAffinityTestCase | created, untested |
+
+### Other profiles
+
+| Test | Status |
+|------|--------|
+| LocalTransactionTestCase (postgres) | passing |
+| OutsideClusterInvocationTestCase (basic) | passing |
+| SimpleExternalStatefulTestCase (external) | passing |
 
 ---
 
