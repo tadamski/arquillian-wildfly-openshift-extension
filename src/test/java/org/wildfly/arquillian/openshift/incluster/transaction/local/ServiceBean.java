@@ -29,6 +29,7 @@ public class ServiceBean implements ServiceRemote {
     @TransactionAttribute(TransactionAttributeType.MANDATORY)
     public void createFoo(String fooName) {
         log.info("ServiceBean#createFoo");
+        em.createQuery("DELETE FROM Foo").executeUpdate();
         Foo foo = new Foo();
         foo.setName(fooName);
         em.persist(foo);
