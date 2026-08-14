@@ -313,12 +313,21 @@ public class WildFlyOpenShiftContainer implements DeployableContainer<WildFlyOpe
         try (OpenShiftClient client = new KubernetesClientBuilder().withConfig(openShiftConfig).build()
                 .adapt(OpenShiftClient.class)) {
             setupPodRbac(client);
-            log.info("Deploying WildFlyServer for deployment " + deploymentName);
-            client.load(
-                    new FileInputStream(new File(
-                            String.format("target/%s-operator.yaml",
-                                    deploymentName))))
-                    .inNamespace(OPENSHIFT_NAMESPACE).create();
+
+            boolean alreadyRunning = client.pods().inNamespace(OPENSHIFT_NAMESPACE)
+                    .withName(deploymentName + "-0").get() != null;
+
+            if (alreadyRunning) {
+                log.info("Pods already running for deployment " + deploymentName + " — reusing");
+            } else {
+                log.info("Deploying WildFlyServer for deployment " + deploymentName);
+                client.load(
+                        new FileInputStream(new File(
+                                String.format("target/%s-operator.yaml",
+                                        deploymentName))))
+                        .inNamespace(OPENSHIFT_NAMESPACE).create();
+            }
+
             for (int i = 0; i < serverDescriptor.getReplicas(); i++) {
                 log.info("Waiting for pod " + deploymentName + "-" + i);
                 client.pods().inNamespace(OPENSHIFT_NAMESPACE).withName(deploymentName + "-" +
@@ -335,7 +344,6 @@ public class WildFlyOpenShiftContainer implements DeployableContainer<WildFlyOpe
                                     serverDescriptor.getPrincipal(), serverDescriptor.getPassword()).split(" "))) {
                         int exitCode = execWatch.exitCode().get(30, TimeUnit.SECONDS);
                         log.info("add-user.sh exit code for " + deploymentName + "-" + i + ": " + exitCode);
-                        System.out.println("BAJOBONGO DODAWANIE USERA "+baos.toString());
                     }
                 }
             }
@@ -416,6 +424,14 @@ public class WildFlyOpenShiftContainer implements DeployableContainer<WildFlyOpe
     }
 
     private void deployProxy(String deploymentName, int replicas) throws FileNotFoundException, IOException {
+        try (OpenShiftClient client = new KubernetesClientBuilder().withConfig(openShiftConfig).build()
+                .adapt(OpenShiftClient.class)) {
+            if (client.services().inNamespace(OPENSHIFT_NAMESPACE)
+                    .withName(deploymentName + "-haproxy").get() != null) {
+                log.info("HAProxy already deployed for " + deploymentName + " — skipping");
+                return;
+            }
+        }
         generateProxyYaml(deploymentName, replicas);
         log.info("Installing HAProxy for deployment " + deploymentName);
         InstallCommand ic = Helm.install(HAPROXY_CHART);
