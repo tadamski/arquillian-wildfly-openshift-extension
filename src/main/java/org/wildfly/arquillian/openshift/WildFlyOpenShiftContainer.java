@@ -220,11 +220,28 @@ public class WildFlyOpenShiftContainer implements DeployableContainer<WildFlyOpe
             try (Provisioning pm = builder.setInstallationHome(Path.of(serverName)).build()) {
                 pm.provision(config);
             }
+            configureTransactionTimeout(serverName);
             if (serverDescriptor.getReplicas() > 1) {
                 configureJGroupsTcpPing(serverName);
             }
             return true;
         }
+    }
+
+    private void configureTransactionTimeout(String serverName) throws IOException {
+        Path standaloneXml = Path.of(serverName, "standalone", "configuration", "standalone.xml");
+        if (!Files.exists(standaloneXml)) {
+            return;
+        }
+        String xml = Files.readString(standaloneXml, StandardCharsets.UTF_8);
+        if (!xml.contains("coordinator-environment")) {
+            return;
+        }
+        xml = xml.replace(
+                "<coordinator-environment ",
+                "<coordinator-environment default-timeout=\"60\" ");
+        Files.writeString(standaloneXml, xml, StandardCharsets.UTF_8);
+        log.info("Configured transaction timeout to 60s for " + serverName);
     }
 
     private void configureJGroupsTcpPing(String serverName) throws IOException {

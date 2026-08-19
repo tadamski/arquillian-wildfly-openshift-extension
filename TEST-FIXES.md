@@ -96,3 +96,23 @@ the pod).
   content hash skip logic, readiness timeout, `setRouteTimeout()`)
 - `src/test/java/.../failover/KubernetesHelper.java` (UID-aware
   `waitForPodTermination()`, `extractJsonField()`)
+
+## 4. Transaction timeout reduction
+
+**Tests affected:** `testTxAffinityDoesNotLeak` (and all TX tests indirectly)
+
+**Symptom:** WildFly's default transaction timeout is 300 seconds. When a TX
+test failed mid-transaction, the server held the transaction open for 5 minutes
+before timing it out. Subsequent TX tests that started within that window would
+sometimes get 504 Gateway Timeout from the OpenShift Route (which also had a
+300s timeout — a race between the two).
+
+**Fix:** Added `configureTransactionTimeout()` which patches
+`standalone.xml` at provision time to set
+`coordinator-environment default-timeout="60"`. This reduces the default
+transaction timeout from 300s to 60s, ensuring leaked transactions are cleaned
+up quickly and don't block subsequent tests.
+
+**Files changed:**
+- `src/main/java/.../WildFlyOpenShiftContainer.java`
+  (`configureTransactionTimeout()`)
