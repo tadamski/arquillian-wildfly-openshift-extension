@@ -1,0 +1,48 @@
+package org.wildfly.arquillian.openshift.cluster;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotNull;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+
+import org.jboss.arquillian.container.test.api.OperateOnDeployment;
+import org.jboss.arquillian.junit.Arquillian;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.wildfly.arquillian.openshift.cluster.bean.AsyncEchoRemote;
+import org.wildfly.arquillian.openshift.incluster.failover.bean.Result;
+import org.wildfly.arquillian.openshift.profile.InClusterEjbAbstractTestCase;
+
+@RunWith(Arquillian.class)
+public class AsyncEjbInvocationTestCase extends InClusterEjbAbstractTestCase {
+
+    @Test
+    @OperateOnDeployment("client")
+    public void testAsyncReturnsCorrectResult() throws Exception {
+        AsyncEchoRemote bean = lookupAsyncEcho();
+        Future<Result<String>> future = bean.echo("hello");
+        Result<String> result = future.get(30, TimeUnit.SECONDS);
+        assertNotNull("Result should not be null", result);
+        assertEquals("hello", result.getValue());
+        assertNotNull("Node should not be null", result.getNode());
+    }
+
+    @Test
+    @OperateOnDeployment("client")
+    public void testMultipleAsyncCalls() throws Exception {
+        AsyncEchoRemote bean = lookupAsyncEcho();
+        List<Future<Result<String>>> futures = new ArrayList<>();
+        for (int i = 0; i < 3; i++) {
+            futures.add(bean.echo("msg-" + i));
+        }
+        for (int i = 0; i < 3; i++) {
+            Result<String> result = futures.get(i).get(30, TimeUnit.SECONDS);
+            assertNotNull("Result " + i + " should not be null", result);
+            assertEquals("msg-" + i, result.getValue());
+            assertNotNull("Node should not be null for result " + i, result.getNode());
+        }
+    }
+}

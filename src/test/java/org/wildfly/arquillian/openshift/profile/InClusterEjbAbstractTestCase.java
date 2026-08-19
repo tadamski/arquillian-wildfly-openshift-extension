@@ -16,10 +16,15 @@ import org.jboss.shrinkwrap.api.spec.WebArchive;
 import org.junit.runner.RunWith;
 import org.wildfly.arquillian.openshift.api.Constants;
 import org.wildfly.arquillian.openshift.api.WildFlyServerDescriptor;
+import org.jboss.shrinkwrap.api.asset.StringAsset;
+import org.wildfly.arquillian.openshift.cluster.bean.AsyncEchoBean;
+import org.wildfly.arquillian.openshift.cluster.bean.AsyncEchoRemote;
 import org.wildfly.arquillian.openshift.cluster.bean.BmtBean;
 import org.wildfly.arquillian.openshift.cluster.bean.BmtRemote;
 import org.wildfly.arquillian.openshift.cluster.bean.ExceptionBean;
 import org.wildfly.arquillian.openshift.cluster.bean.ExceptionThrower;
+import org.wildfly.arquillian.openshift.cluster.bean.ForwardingBean;
+import org.wildfly.arquillian.openshift.cluster.bean.ForwardingRemote;
 import org.wildfly.arquillian.openshift.cluster.bean.MandatoryCounter;
 import org.wildfly.arquillian.openshift.cluster.bean.MandatoryCounterBean;
 import org.wildfly.arquillian.openshift.cluster.bean.RemovableBean;
@@ -62,7 +67,14 @@ public abstract class InClusterEjbAbstractTestCase {
         war.addClasses(MandatoryCounter.class, BmtRemote.class,
                 TimeoutStatefulRemote.class, RemovableRemote.class,
                 ExceptionThrower.class, TestAppException.class);
+        war.addClasses(AsyncEchoRemote.class, ForwardingRemote.class);
         war.addAsManifestResource("wildfly-config.xml");
+        war.addAsManifestResource(new StringAsset(
+                "<jboss-deployment-structure xmlns=\"urn:jboss:deployment-structure:1.2\">" +
+                "<deployment><dependencies>" +
+                "<module name=\"org.jboss.ejb-client\"/>" +
+                "</dependencies></deployment>" +
+                "</jboss-deployment-structure>"), "jboss-deployment-structure.xml");
         return war;
     }
 
@@ -79,6 +91,8 @@ public abstract class InClusterEjbAbstractTestCase {
         jar.addClasses(TimeoutStatefulRemote.class, TimeoutStatefulBean.class);
         jar.addClasses(RemovableRemote.class, RemovableBean.class);
         jar.addClasses(ExceptionThrower.class, ExceptionBean.class, TestAppException.class);
+        jar.addClasses(AsyncEchoRemote.class, AsyncEchoBean.class);
+        jar.addClasses(ForwardingRemote.class, ForwardingBean.class);
         return new WildFlyServerDescriptor(jar)
                 .setReplicas(2)
                 .setPrincipal(PRINCIPAL)
@@ -267,6 +281,48 @@ public abstract class InClusterEjbAbstractTestCase {
             InitialContext ic = new InitialContext(table);
             return (ExceptionThrower) ic.lookup("java:service/ExceptionBean!"
                     + ExceptionThrower.class.getName());
+        });
+    }
+
+    protected AsyncEchoRemote lookupAsyncEcho() throws Exception {
+        AuthenticationConfiguration authConfig = AuthenticationConfiguration.empty()
+                .useName(PRINCIPAL)
+                .usePassword(PASSWORD);
+        AuthenticationContext authContext = AuthenticationContext.empty()
+                .with(MatchRule.ALL, authConfig);
+
+        return authContext.runCallable(() -> {
+            Hashtable<String, String> table = new Hashtable<>();
+            table.put(Context.INITIAL_CONTEXT_FACTORY, "org.wildfly.naming.client.WildFlyInitialContextFactory");
+            table.put(Context.PROVIDER_URL, "http://service-haproxy." + Constants.OPENSHIFT_NAMESPACE
+                    + ".svc.cluster.local:8080/wildfly-services");
+            table.put(Context.SECURITY_PRINCIPAL, PRINCIPAL);
+            table.put(Context.SECURITY_CREDENTIALS, PASSWORD);
+
+            InitialContext ic = new InitialContext(table);
+            return (AsyncEchoRemote) ic.lookup("java:service/AsyncEchoBean!"
+                    + AsyncEchoRemote.class.getName());
+        });
+    }
+
+    protected ForwardingRemote lookupForwardingBean() throws Exception {
+        AuthenticationConfiguration authConfig = AuthenticationConfiguration.empty()
+                .useName(PRINCIPAL)
+                .usePassword(PASSWORD);
+        AuthenticationContext authContext = AuthenticationContext.empty()
+                .with(MatchRule.ALL, authConfig);
+
+        return authContext.runCallable(() -> {
+            Hashtable<String, String> table = new Hashtable<>();
+            table.put(Context.INITIAL_CONTEXT_FACTORY, "org.wildfly.naming.client.WildFlyInitialContextFactory");
+            table.put(Context.PROVIDER_URL, "http://service-haproxy." + Constants.OPENSHIFT_NAMESPACE
+                    + ".svc.cluster.local:8080/wildfly-services");
+            table.put(Context.SECURITY_PRINCIPAL, PRINCIPAL);
+            table.put(Context.SECURITY_CREDENTIALS, PASSWORD);
+
+            InitialContext ic = new InitialContext(table);
+            return (ForwardingRemote) ic.lookup("java:service/ForwardingBean!"
+                    + ForwardingRemote.class.getName());
         });
     }
 }
