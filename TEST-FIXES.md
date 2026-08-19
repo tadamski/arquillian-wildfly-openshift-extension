@@ -178,3 +178,32 @@ each TX commit, 10 SLSB calls must distribute across both pods.
   `committed` flag, `AuthenticationContext`, pre-TX SFSB call, weakened
   assertions, reduced iteration counts, removed debug print)
 - `src/test/java/.../http/bean/CallerIdentityBean.java` (`@PermitAll`)
+
+## 6. TransactionAffinityStatefulTestCase — protocol dependency
+
+**Test:** `TransactionAffinityStatefulTestCase.testTxDoesNotFailover`
+
+**What it tests:** When a pod is killed mid-transaction, the client must
+receive an exception — the TX must NOT silently fail over to another pod, as
+that would violate ACID guarantees (the new pod has no knowledge of the
+in-flight transaction).
+
+**Status:** This test passes with the patched `wildfly-http-client`. It
+requires two protocol-level fixes:
+
+1. **Server-side TX affinity check:** The server rejects requests that arrive
+   at a node other than the one managing the transaction. Without this, HAProxy
+   redispatching silently sends the request to the surviving pod, which
+   processes it successfully (wrong behavior — the transaction state is lost).
+
+2. **Client-side enforcement:** Even when the server rejects the first attempt,
+   the default `wildfly-http-client` retry logic would retry with `NoAffinity`,
+   bypassing the server check. The fix ensures the client propagates the
+   server-side rejection instead of retrying.
+
+The server-side check is scoped to requests carrying a transaction context
+(XID). Without this scoping, the check would reject legitimate non-TX SFSB
+failover (which is expected to succeed — the SFSB state is replicated).
+
+**No code changes in this repository** — the fix is in `wildfly-http-client`.
+This test is kept enabled as a regression guard.
