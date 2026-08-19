@@ -188,22 +188,211 @@ receive an exception — the TX must NOT silently fail over to another pod, as
 that would violate ACID guarantees (the new pod has no knowledge of the
 in-flight transaction).
 
-**Status:** This test passes with the patched `wildfly-http-client`. It
-requires two protocol-level fixes:
+**Status:** This test passes with the patched `wildfly-http-client` and
+`jboss-ejb-client`. It requires fixes across two failover scenarios — see
+sections 8a and 8b for implementation details.
 
-1. **Server-side TX affinity check:** The server rejects requests that arrive
-   at a node other than the one managing the transaction. Without this, HAProxy
-   redispatching silently sends the request to the surviving pod, which
-   processes it successfully (wrong behavior — the transaction state is lost).
+**No code changes in this repository** — the fixes are in `wildfly-http-client`
+and `jboss-ejb-client`. This test is kept enabled as a regression guard.
 
-2. **Client-side enforcement:** Even when the server rejects the first attempt,
-   the default `wildfly-http-client` retry logic would retry with `NoAffinity`,
-   bypassing the server check. The fix ensures the client propagates the
-   server-side rejection instead of retrying.
+---
 
-The server-side check is scoped to requests carrying a transaction context
-(XID). Without this scoping, the check would reject legitimate non-TX SFSB
-failover (which is expected to succeed — the SFSB state is replicated).
+# Library Fixes
 
-**No code changes in this repository** — the fix is in `wildfly-http-client`.
-This test is kept enabled as a regression guard.
+The following sections describe changes to client libraries required by the
+test suite. These are protocol-level fixes, not test workarounds.
+
+## 7. XA 2PC never sent over HTTP transport
+
+**Libraries:** `wildfly-http-client`, `wildfly-transaction-client`
+
+**Tests affected:** All TX tests (`testTxCommit`, `testTxRollback`,
+`testSessionSurvivesTxCommit`, `testTxAffinityDoesNotLeak`, etc.)
+
+**Symptom:** `utx.commit()` completed in ~7ms with zero XA traffic to the
+remote server. The subordinate transaction was never prepared or committed —
+it was orphaned on the remote server for 300 seconds until the Transaction
+Reaper killed it. This caused Infinispan lock timeouts and 504 Gateway
+Timeouts on subsequent requests that touched the same SFSB session.
+
+**Root cause:** The `OutflowHandleManager` state machine uses bit flags to
+track XA resource lifecycle: `FL_COMMITTED` (1<<31), `FL_CONFIRMED` (1<<30),
+`FL_NON_MASTER` (1<<29), plus a handle count. The `commitToEnlistment()`
+method only returns `true` (enabling XA 2PC) when `FL_CONFIRMED` is set.
+`FL_CONFIRMED` is set by `verifyEnlistment()`.
+
+The Remoting transport (`EJBClientChannel`) calls `verifyEnlistment()` on
+the `XAOutflowHandle` as part of its outflow lifecycle (V1/V2: immediately;
+V3+: from server response). The HTTP transport (`HttpEJBReceiver`) never
+called `verifyEnlistment()` — the handle was created by
+`transactionContext.outflowTransaction()` but left in the "unverified" state.
+
+Without `FL_CONFIRMED`, `commitToEnlistment()` returns `false` in
+`SubordinateXAResource.beforeCompletion()`, `prepare()`, and `commit()`.
+The entire XA 2PC protocol was silently skipped. The `end()` method on
+`HttpSubordinateTransactionHandle` is also a no-op (`//TODO:` comment), so
+the remote server never received any lifecycle signal.
+
+**Fix — `HttpEJBReceiver.getTransactionInfo()`:**
+Added `outflowHandle.verifyEnlistment()` immediately after
+`transactionContext.outflowTransaction()`. This sets `FL_CONFIRMED` on the
+outflow handle, which causes `commitToEnlistment()` to return `true`, enabling
+the full XA lifecycle: `beforeCompletion → prepare → commit/rollback`.
+
+**Fix — `wildfly-transaction-client` version bump:**
+Bumped from `3.0.5.Final` to `3.0.6-SNAPSHOT` to carry the trace logging
+additions (see section 10).
+
+**Files changed:**
+- `wildfly-http-client/ejb/.../HttpEJBReceiver.java` (`verifyEnlistment()`)
+- `wildfly-transaction-client/pom.xml` (version bump)
+- `wildfly/pom.xml` (`version.org.wildfly.transaction.client` →
+  `3.0.6-SNAPSHOT`)
+
+## 8a. TX node affinity — HAProxy transparent redispatch
+
+**Libraries:** `wildfly-http-client`
+
+**Tests affected:** `testTxDoesNotFailover`
+
+**Symptom:** When a pod dies mid-TX, HAProxy's `option redispatch` silently
+sends the next request to the surviving pod. The surviving pod has the SFSB
+session (Infinispan replication) and processes the request successfully —
+returning HTTP 200 with `StrictStickinessHost: service-0`. The client sees a
+successful response and continues, unaware that the transaction context on the
+original pod is lost. The TX eventually times out on the dead pod.
+
+**Root cause:** The client's `InvocationStickinessHandler.processResponse()`
+checked `StrictStickinessResult` but not `StrictStickinessHost`. When the
+server returns `StrictStickinessResult: success` (because it processed the
+request fine), the client accepted the response even though the responding
+node (`service-0`) differed from the expected node (`service-1`).
+
+**Fix — `InvocationStickinessHandler.processResponse()` TX affinity check:**
+When in a transaction and the response contains a `StrictStickinessHost`
+header, the client compares it against the expected node from the weak
+affinity (`URIAffinity`). If they differ, the handler throws an exception
+that propagates to the caller.
+
+**Fix — `HttpTargetContext` `processResponse()` catch block:**
+Added missing `return` after the `processResponse()` catch block. Previously,
+when `processResponse()` threw, `failureHandler.handleFailure(e)` was called
+but execution fell through to the response decoder, causing double-signaling.
+
+**Fix — `HttpTargetContext` `processFailure()` on error paths:**
+Two HTTP error paths (non-OK response codes and HTTP 4xx errors) called
+`HttpTargetContext.failed()` without first calling
+`httpStickinessHandler.processFailure()`. Added `processFailure()` calls so
+the stickiness handler can react to server-side errors (e.g., preserve weak
+affinity when in a TX).
+
+**Fix — `InvocationStickinessHandler.processFailure()` TX guard:**
+When in a transaction, `processFailure()` returns immediately without clearing
+weak affinity. This preserves the TX-bound node affinity so the failure
+propagates to the caller rather than triggering a retry to a different node.
+
+**Fix — `ServerHandlers` stickiness response headers:**
+The server now always includes `StrictStickinessHost` and
+`StrictStickinessResult` in responses for TX-scoped and stateful bean
+invocations. Previously, stateful responses only included these headers when
+the strong affinity was `NodeAffinity`. The server also now generates a
+session ID when none exists in the request (first TX call), ensuring the
+client can establish stickiness from the first invocation.
+
+**Fix — `HttpSubordinateTransactionHandle` XA stickiness:**
+XA lifecycle operations (beforeCompletion, prepare, commit, rollback) now
+include stickiness headers. `SubordinateTransactionStickinessHandler` reads
+the route and session ID from `HttpTargetContext` (set during the EJB
+invocation's `processResponse()`) and adds `EncodedSessionID` and
+`StrictStickinessHost` to XA requests. Without this, XA operations could be
+routed to a different pod than the one hosting the subordinate transaction.
+
+**Fix — `HttpTargetContext.failureDescription()` simplification:**
+Replaced `HttpClientMessages.MESSAGES.authenticationFailed(response)` and
+`invalidResponseType(type)` with direct exception construction. The original
+code parsed `ContentType` from the response and called message bundle methods
+that could fail with class-loading issues in certain environments.
+
+**Files changed:**
+- `wildfly-http-client/ejb/.../HttpEJBReceiver.java` (`processResponse()` TX
+  affinity check, `processFailure()` TX guard, `targetContext` wiring)
+- `wildfly-http-client/common/.../HttpTargetContext.java` (`return` after
+  catch, `processFailure()` on error paths, `transactionStickiness` fields,
+  `failureDescription()`)
+- `wildfly-http-client/ejb/.../ServerHandlers.java` (stickiness headers,
+  `SessionIdGenerator`, removed server-side affinity rejection)
+- `wildfly-http-client/transaction/.../HttpSubordinateTransactionHandle.java`
+  (`SubordinateTransactionStickinessHandler` with route/sessionId)
+
+## 8b. TX node affinity — connection failure retry suppression
+
+**Libraries:** `jboss-ejb-client`
+
+**Tests affected:** `testTxDoesNotFailover`
+
+**Symptom:** When a pod dies mid-TX and the client gets a connection error
+(as opposed to HAProxy redispatch — see 8a), the
+`DiscoveryEJBClientInterceptor.processMissingTarget()` method clears the
+weak affinity to `Affinity.NONE`, clears the target affinity and destination,
+and requests a retry. The retry goes to a different pod, which either succeeds
+(wrong — TX state is lost) or gets rejected by the server but then retries
+again in an infinite loop until retries are exhausted.
+
+**Root cause:** `processMissingTarget()` is designed for stateless failover —
+when a target is unreachable, clear stickiness and retry on any available
+node. This is correct for non-TX calls but violates ACID for TX-scoped calls
+where the transaction is bound to the original node.
+
+For `NoSuchEJBException` specifically, the method skips blocklisting (line
+271-276) because the destination may be a load balancer — blocklisting the LB
+would block all backends. This design is correct for LB scenarios but means
+the retry always succeeds on a different backend, making it impossible for
+the server-side rejection to stick.
+
+**Fix — `DiscoveryEJBClientInterceptor.processMissingTarget()` TX guard:**
+When `context.getTransaction() != null`, the method returns early after
+blocklisting and discovery notification, without clearing weak affinity or
+requesting retry. The connection error propagates as an exception to the
+caller, which is the correct behavior for TX-scoped calls — the client
+should fail fast rather than silently fail over.
+
+**Files changed:**
+- `jboss-ejb-client/.../DiscoveryEJBClientInterceptor.java`
+  (`processMissingTarget()` TX guard)
+
+## 9. `wildfly` dependency version updates
+
+**Repository:** `wildfly`
+
+**Fix:** Updated `version.org.wildfly.transaction.client` from `3.0.5.Final`
+to `3.0.6-SNAPSHOT` in the root `pom.xml` to pick up the trace logging
+additions from section 10.
+
+**Files changed:**
+- `wildfly/pom.xml`
+
+## 10. XA state machine trace logging
+
+**Library:** `wildfly-transaction-client`
+
+**Motivation:** The XA 2PC bug (section 7) was diagnosed by inspecting the
+`OutflowHandleManager` state machine transitions. Without visibility into
+the hex state values, this class of bug is effectively invisible — the
+transaction silently completes without 2PC, and the only symptom is a
+timeout minutes later on an unrelated request.
+
+**What is logged (TRACE level, `org.wildfly.transaction.client`):**
+
+- `commitToEnlistment()`: hex state before and after the commit attempt, plus
+  the boolean result. When `FL_CONFIRMED` (bit 30) is not set, the result is
+  `false` and XA 2PC is skipped — this is the signature of the missing
+  `verifyEnlistment()` bug.
+- `beforeCompletion()`: whether `commitToEnlistment()` returned `true`
+  (XA beforeCompletion will fire) or `false` (skipped).
+- `prepare()`: whether the result is `XA_RDONLY` (no 2PC sent) or `XA_OK`
+  (2PC will proceed). `XA_RDONLY` on a resource that should be writable is
+  the symptom of the bug.
+
+**Files changed:**
+- `wildfly-transaction-client/.../SubordinateXAResource.java`
+  (`commitToEnlistment()`, `beforeCompletion()`, `prepare()`)
