@@ -326,12 +326,23 @@ public class WildFlyOpenShiftContainer implements DeployableContainer<WildFlyOpe
     private void deployWildFlyServer(WildFlyServerDescriptor serverDescriptor)
             throws FileNotFoundException, IOException, InterruptedException, ExecutionException, TimeoutException {
         String deploymentName = serverDescriptor.getDeploymentName();
+        String serverName = serverDescriptor.getServerName();
+        Path serverHashFile = Path.of("target", "." + deploymentName + ".server-hash");
         generateOperatorYaml(serverDescriptor);
         try (OpenShiftClient client = new KubernetesClientBuilder().withConfig(openShiftConfig).build()
                 .adapt(OpenShiftClient.class)) {
             setupPodRbac(client);
+            boolean stale = false;
+            if (Files.exists(serverHashFile)) {
+                String lastHash = Files.readString(serverHashFile).trim();
+                if (!serverName.equals(lastHash)) {
+                    log.info("Server image changed (" + lastHash + " → " + serverName + ") — tearing down stale deployment " + deploymentName);
+                    stale = true;
+                    tearDownDeployment(client, deploymentName, serverDescriptor.getReplicas());
+                }
+            }
 
-            boolean alreadyRunning = client.pods().inNamespace(OPENSHIFT_NAMESPACE)
+            boolean alreadyRunning = !stale && client.pods().inNamespace(OPENSHIFT_NAMESPACE)
                     .withName(deploymentName + "-0").get() != null;
 
             if (alreadyRunning) {
@@ -429,6 +440,44 @@ public class WildFlyOpenShiftContainer implements DeployableContainer<WildFlyOpe
 
         deployProxy(deploymentName, serverDescriptor.getReplicas());
         setRouteTimeout(deploymentName);
+        Files.writeString(serverHashFile, serverName);
+    }
+
+    private void tearDownDeployment(OpenShiftClient client, String deploymentName, int replicas) {
+        try {
+            client.genericKubernetesResources("wildfly.org/v1alpha1", "WildFlyServer")
+                    .inNamespace(OPENSHIFT_NAMESPACE).withName(deploymentName).delete();
+            log.info("Deleted WildFlyServer CR: " + deploymentName);
+        } catch (Exception e) {
+            log.info("No WildFlyServer CR to delete: " + e.getMessage());
+        }
+        try {
+            client.apps().statefulSets().inNamespace(OPENSHIFT_NAMESPACE).withName(deploymentName).delete();
+        } catch (Exception ignored) {}
+        for (int i = 0; i < replicas; i++) {
+            String podName = deploymentName + "-" + i;
+            try {
+                client.pods().inNamespace(OPENSHIFT_NAMESPACE).withName(podName).delete();
+            } catch (Exception ignored) {}
+            try { Files.deleteIfExists(Path.of("target", "." + podName + ".uid")); } catch (Exception ignored) {}
+        }
+        try {
+            client.pods().inNamespace(OPENSHIFT_NAMESPACE)
+                    .withLabel("app.kubernetes.io/instance", deploymentName)
+                    .withLabel("app.kubernetes.io/name", "haproxy")
+                    .delete();
+        } catch (Exception ignored) {}
+        try {
+            client.services().inNamespace(OPENSHIFT_NAMESPACE).withName(deploymentName + "-haproxy").delete();
+            client.routes().inNamespace(OPENSHIFT_NAMESPACE).withName(deploymentName + "-route").delete();
+        } catch (Exception ignored) {}
+        try {
+            Path hashDir = Path.of("target");
+            Files.list(hashDir)
+                    .filter(p -> p.getFileName().toString().startsWith("." + deploymentName))
+                    .forEach(p -> { try { Files.delete(p); } catch (Exception ignored) {} });
+        } catch (Exception ignored) {}
+        log.info("Teardown complete for deployment " + deploymentName + " — will recreate with new image");
     }
 
     private void setRouteTimeout(String deploymentName) {

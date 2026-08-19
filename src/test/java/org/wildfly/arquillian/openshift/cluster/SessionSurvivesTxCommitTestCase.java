@@ -1,0 +1,64 @@
+package org.wildfly.arquillian.openshift.cluster;
+
+import static org.junit.Assert.assertEquals;
+
+import jakarta.transaction.UserTransaction;
+
+import org.jboss.arquillian.container.test.api.OperateOnDeployment;
+import org.jboss.arquillian.junit.Arquillian;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.wildfly.arquillian.openshift.incluster.failover.bean.Incrementor;
+import org.wildfly.arquillian.openshift.incluster.failover.bean.Result;
+import org.wildfly.arquillian.openshift.profile.InClusterEjbAbstractTestCase;
+
+@RunWith(Arquillian.class)
+public class SessionSurvivesTxCommitTestCase extends InClusterEjbAbstractTestCase {
+
+    @Test
+    @OperateOnDeployment("client")
+    public void testSessionSurvivesTxCommit() throws Exception {
+        cleanupTransaction();
+        Incrementor sfsb = lookupIncrementor("StatefulIncrementorBean", true);
+        UserTransaction utx = lookupUserTransaction();
+        int expectedCount = 0;
+
+        try {
+            // Establish SFSB session before TX to set NodeAffinity on the proxy.
+            // First-call-inside-TX hits an NPE in HttpStickinessHelper.addEncodedSessionID
+            // because the proxy still has URIAffinity and the HAProxy hostname has no session ID.
+            Result<Integer> result = sfsb.increment();
+            String target = result.getNode();
+            expectedCount++;
+            assertEquals(expectedCount, result.getValue().intValue());
+
+            utx.begin();
+            boolean committed = false;
+            try {
+                for (int i = 0; i < 4; i++) {
+                    result = sfsb.increment();
+                    expectedCount++;
+                    assertEquals(expectedCount, result.getValue().intValue());
+                    assertEquals("In-TX: affinity lost", target, result.getNode());
+                }
+                utx.commit();
+                committed = true;
+
+                for (int i = 0; i < 5; i++) {
+                    result = sfsb.increment();
+                    expectedCount++;
+                    assertEquals("Counter discontinuity after TX commit",
+                            expectedCount, result.getValue().intValue());
+                    assertEquals("Post-TX: session affinity lost after TX commit",
+                            target, result.getNode());
+                }
+            } finally {
+                if (!committed) {
+                    try { utx.rollback(); } catch (Exception ignored) {}
+                }
+            }
+        } finally {
+            try { sfsb.remove(); } catch (Exception ignored) {}
+        }
+    }
+}
