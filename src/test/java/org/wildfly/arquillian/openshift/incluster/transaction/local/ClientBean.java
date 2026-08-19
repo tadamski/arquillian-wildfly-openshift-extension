@@ -17,7 +17,7 @@ public class ClientBean implements Client {
     @Override
     @TransactionAttribute(TransactionAttributeType.REQUIRED)
     public void performFooTransaction(String fooName) throws Exception {
-        ServiceRemote service = (ServiceRemote) findServiceBean("service",
+        ServiceRemote service = (ServiceRemote) findServiceBean("pgservice",
                 "ServiceBean!org.wildfly.arquillian.openshift.incluster.transaction.local.ServiceRemote");
         service.createFoo(fooName);
         for(int i = 0; i < 30; i++) {
@@ -28,7 +28,7 @@ public class ClientBean implements Client {
     @Override
     @TransactionAttribute(TransactionAttributeType.NEVER)
     public void checkBarCount(String fooName, int expectedBarCount) throws Exception {
-        ServiceRemote service = (ServiceRemote) findServiceBean("service",
+        ServiceRemote service = (ServiceRemote) findServiceBean("pgservice",
                 "ServiceBean!org.wildfly.arquillian.openshift.incluster.transaction.local.ServiceRemote");
         Assert.assertEquals(expectedBarCount, service.getBarCount(fooName));
     }

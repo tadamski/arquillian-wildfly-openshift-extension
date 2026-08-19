@@ -19,9 +19,9 @@ public class OutsideClusterInvocationTestCase {
     public static final String PRINCIPAL = "alice";
     public static final String PASSWORD = "topsecret";
 
-    @Deployment(name = "service")
+    @Deployment(name = "outside")
     public static WebArchive service() {
-        WebArchive war = ShrinkWrap.create(WebArchive.class, "service.war");
+        WebArchive war = ShrinkWrap.create(WebArchive.class, "outside.war");
         war.addClasses(TestApplication.class, TestEndpoint.class);
         return war;
     }
@@ -30,7 +30,7 @@ public class OutsideClusterInvocationTestCase {
     public void test() throws Exception {
         Thread.sleep(3000);
         Client client = ClientBuilder.newClient();
-        String result = client.target("http://service-route-wildfly-testsuite.apps-crc.testing/service").queryParam("param", "foo")
+        String result = client.target("http://outside-route-wildfly-testsuite.apps-crc.testing/outside").queryParam("param", "foo")
                 .request("text/plain").get(String.class);
         Assert.assertEquals("foobar", result);
     }
