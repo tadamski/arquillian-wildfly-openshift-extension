@@ -472,6 +472,10 @@ public class WildFlyOpenShiftContainer implements DeployableContainer<WildFlyOpe
             client.routes().inNamespace(OPENSHIFT_NAMESPACE).withName(deploymentName + "-route").delete();
         } catch (Exception ignored) {}
         try {
+            Helm.uninstall(deploymentName).call();
+            log.info("Uninstalled Helm release: " + deploymentName);
+        } catch (Exception ignored) {}
+        try {
             Path hashDir = Path.of("target");
             Files.list(hashDir)
                     .filter(p -> p.getFileName().toString().startsWith("." + deploymentName))

@@ -1,0 +1,41 @@
+package org.wildfly.arquillian.openshift.cluster;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.fail;
+
+import jakarta.ejb.NoSuchEJBException;
+
+import org.jboss.arquillian.container.test.api.OperateOnDeployment;
+import org.jboss.arquillian.junit.Arquillian;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.wildfly.arquillian.openshift.cluster.bean.TimeoutStatefulRemote;
+import org.wildfly.arquillian.openshift.incluster.failover.bean.Result;
+import org.wildfly.arquillian.openshift.profile.InClusterEjbAbstractTestCase;
+
+@RunWith(Arquillian.class)
+public class StatefulTimeoutTestCase extends InClusterEjbAbstractTestCase {
+
+    @Test
+    @OperateOnDeployment("client")
+    public void testStatefulTimeoutRemovesBean() throws Exception {
+        TimeoutStatefulRemote bean = lookupTimeoutStatefulBean();
+
+        Result<Integer> r1 = bean.invoke();
+        assertNotNull(r1);
+        assertEquals(Integer.valueOf(1), r1.getValue());
+
+        Result<Integer> r2 = bean.invoke();
+        assertNotNull(r2);
+        assertEquals(Integer.valueOf(2), r2.getValue());
+
+        Thread.sleep(10_000);
+
+        try {
+            bean.invoke();
+            fail("Expected NoSuchEJBException after stateful timeout");
+        } catch (NoSuchEJBException expected) {
+        }
+    }
+}

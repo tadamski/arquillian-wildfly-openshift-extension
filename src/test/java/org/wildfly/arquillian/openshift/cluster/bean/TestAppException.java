@@ -1,0 +1,12 @@
+package org.wildfly.arquillian.openshift.cluster.bean;
+
+import jakarta.ejb.ApplicationException;
+
+@ApplicationException(rollback = true)
+public class TestAppException extends Exception {
+    private static final long serialVersionUID = 1L;
+
+    public TestAppException(String message) {
+        super(message);
+    }
+}

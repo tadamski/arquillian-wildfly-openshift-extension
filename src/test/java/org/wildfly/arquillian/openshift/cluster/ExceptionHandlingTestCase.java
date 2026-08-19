@@ -1,0 +1,45 @@
+package org.wildfly.arquillian.openshift.cluster;
+
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
+
+import jakarta.ejb.EJBException;
+
+import org.jboss.arquillian.container.test.api.OperateOnDeployment;
+import org.jboss.arquillian.junit.Arquillian;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.wildfly.arquillian.openshift.cluster.bean.ExceptionThrower;
+import org.wildfly.arquillian.openshift.cluster.bean.TestAppException;
+import org.wildfly.arquillian.openshift.profile.InClusterEjbAbstractTestCase;
+
+@RunWith(Arquillian.class)
+public class ExceptionHandlingTestCase extends InClusterEjbAbstractTestCase {
+
+    @Test
+    @OperateOnDeployment("client")
+    public void testSystemExceptionWrappedInEjbException() throws Exception {
+        ExceptionThrower bean = lookupExceptionBean();
+        try {
+            bean.throwSystemException();
+            fail("Expected EJBException from system exception");
+        } catch (EJBException e) {
+            assertNotNull("EJBException should have a message or cause", e.getMessage());
+        }
+    }
+
+    @Test
+    @OperateOnDeployment("client")
+    public void testApplicationExceptionNotWrapped() throws Exception {
+        ExceptionThrower bean = lookupExceptionBean();
+        try {
+            bean.throwApplicationException();
+            fail("Expected TestAppException");
+        } catch (TestAppException e) {
+            assertNotNull("Application exception message should not be null", e.getMessage());
+            assertTrue("Exception should originate from server",
+                    e.getMessage().contains("app from"));
+        }
+    }
+}
