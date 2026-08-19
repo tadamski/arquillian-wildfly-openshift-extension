@@ -27,9 +27,9 @@ public class LocalTransactionTestCase {
         return war;
     }
 
-    @Deployment(name = "service")
+    @Deployment(name = "pgservice")
     public static WildFlyServerDescriptor service() {
-        JavaArchive jar = ShrinkWrap.create(JavaArchive.class, "service.jar");
+        JavaArchive jar = ShrinkWrap.create(JavaArchive.class, "pgservice.jar");
         jar.addClasses(ServiceRemote.class, ServiceBean.class, Foo.class);
         jar.addAsManifestResource("persistence.xml");
         return new WildFlyServerDescriptor(jar).addLayers("postgresql-default-datasource").setReplicas(2)
