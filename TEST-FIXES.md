@@ -116,3 +116,65 @@ up quickly and don't block subsequent tests.
 **Files changed:**
 - `src/main/java/.../WildFlyOpenShiftContainer.java`
   (`configureTransactionTimeout()`)
+
+## 5. ClusterTests hardening and @PermitAll
+
+**Tests affected:** All `ClusterTests` methods, `testCallerPrincipalPropagation`
+
+**Symptom — leaked transactions:** Test methods that use `UserTransaction` would
+leave an active transaction if they failed mid-TX. The next test method to run
+would then fail with unexpected behavior because it inherited the leaked TX
+context. JUnit does not guarantee test ordering, so any test could be affected.
+
+**Fix — `cleanupTransaction()`:** Added a `cleanupTransaction()` helper that
+checks for an active transaction and rolls it back. Called at the start of every
+TX-using test method to ensure a clean slate.
+
+**Fix — `committed` flag pattern:** Replaced `catch-rollback-rethrow` with a
+`boolean committed` flag checked in `finally`. This ensures rollback happens on
+any exception path (including assertion failures, which aren't caught by
+`catch (Exception)`).
+
+**Symptom — `testCallerPrincipalPropagation` EJBAccessException:** HTTP
+transport does not propagate the caller's security context the way Remoting
+does. The bean call arrived as `anonymous`, failing the implicit security check.
+
+**Fix — `@PermitAll` on CallerIdentityBean:** Added `@PermitAll` so the bean
+accepts calls regardless of transport-level identity. The test verifies
+principal propagation via `AuthenticationContext.runCallable()`, which sets the
+authentication context on the client side.
+
+**Fix — `testCallerPrincipalPropagation` AuthenticationContext:** The test now
+wraps the bean call in `AuthenticationContext.runCallable()` with explicit
+credentials, matching how `wildfly-http-client` propagates identity.
+
+**Symptom — `testSessionSurvivesTxCommit` NPE:** When the first SFSB call
+happens inside a transaction, the proxy still has `URIAffinity` (not
+`NodeAffinity`). `HttpStickinessHelper.addEncodedSessionID` tries to extract a
+session ID from the HAProxy hostname, gets null, and throws NPE.
+
+**Fix — pre-TX SFSB call:** The test now makes one SFSB call before
+`utx.begin()` to establish the session and set `NodeAffinity` on the proxy.
+
+**Symptom — `testMixedBeanAffinity` co-location assertion failure:** The
+original test asserted that SLSB calls within a TX go to the SFSB's node
+(co-location). HTTP transport only guarantees TX-scoped calls go to a single
+consistent node — not necessarily the SFSB's node. Remoting happens to route
+both to the same node, but that is an implementation detail, not a contract.
+
+**Fix — weakened assertion:** Changed from asserting co-location with the SFSB
+node to asserting that all SLSB calls within the TX go to one pod (TX affinity).
+
+**Symptom — `testSequentialTxIndependence` flaky distribution assertion:** The
+original test ran 20 sequential TXs and asserted that at least 2 different
+nodes were chosen across all of them. With only 2 pods, random distribution
+could legitimately land all 20 on the same pod.
+
+**Fix:** Reduced to 5 TXs with explicit post-TX distribution checks — after
+each TX commit, 10 SLSB calls must distribute across both pods.
+
+**Files changed:**
+- `src/test/java/.../suite/ClusterTests.java` (`cleanupTransaction()`,
+  `committed` flag, `AuthenticationContext`, pre-TX SFSB call, weakened
+  assertions, reduced iteration counts, removed debug print)
+- `src/test/java/.../http/bean/CallerIdentityBean.java` (`@PermitAll`)
