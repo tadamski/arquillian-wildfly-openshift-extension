@@ -74,16 +74,32 @@ public class KubernetesHelper {
 
     public static void waitForPodTermination(String namespace, String podName, long timeoutMs) throws Exception {
         log.info("Waiting for pod " + podName + " to terminate");
+
+        String originalUid = null;
+        String path = String.format("/api/v1/namespaces/%s/pods/%s", namespace, podName);
+        HttpsURLConnection conn = openConnection("GET", path);
+        if (conn.getResponseCode() == 200) {
+            String body = readResponseBody(conn);
+            originalUid = extractJsonField(body, "uid");
+            log.info("Original pod " + podName + " UID: " + originalUid);
+        }
+
         long deadline = System.currentTimeMillis() + timeoutMs;
         while (System.currentTimeMillis() < deadline) {
-            String path = String.format("/api/v1/namespaces/%s/pods/%s", namespace, podName);
-            HttpsURLConnection conn = openConnection("GET", path);
+            conn = openConnection("GET", path);
             int code = conn.getResponseCode();
             if (code == 404) {
                 log.info("Pod " + podName + " terminated (404)");
                 return;
             }
             String body = readResponseBody(conn);
+            if (originalUid != null) {
+                String currentUid = extractJsonField(body, "uid");
+                if (currentUid != null && !originalUid.equals(currentUid)) {
+                    log.info("Pod " + podName + " replaced by StatefulSet (new UID: " + currentUid + ")");
+                    return;
+                }
+            }
             if (body.contains("\"phase\":\"Succeeded\"") || body.contains("\"phase\":\"Failed\"")) {
                 log.info("Pod " + podName + " terminated (phase terminal)");
                 return;
@@ -91,6 +107,15 @@ public class KubernetesHelper {
             Thread.sleep(1000);
         }
         log.warning("Timed out waiting for pod " + podName + " to terminate");
+    }
+
+    private static String extractJsonField(String json, String field) {
+        String marker = "\"" + field + "\":\"";
+        int start = json.indexOf(marker);
+        if (start < 0) return null;
+        start += marker.length();
+        int end = json.indexOf("\"", start);
+        return end > start ? json.substring(start, end) : null;
     }
 
     public static void waitForPodReady(String namespace, String podName, long timeoutMs) throws Exception {

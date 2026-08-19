@@ -328,28 +328,138 @@ public class WildFlyOpenShiftContainer implements DeployableContainer<WildFlyOpe
                         .inNamespace(OPENSHIFT_NAMESPACE).create();
             }
 
+            boolean anyPodRecycled = false;
+
             for (int i = 0; i < serverDescriptor.getReplicas(); i++) {
-                log.info("Waiting for pod " + deploymentName + "-" + i);
-                client.pods().inNamespace(OPENSHIFT_NAMESPACE).withName(deploymentName + "-" +
-                        i).waitUntilReady(100, TimeUnit.SECONDS);
+                String podName = deploymentName + "-" + i;
+                log.info("Waiting for pod " + podName);
+                client.pods().inNamespace(OPENSHIFT_NAMESPACE).withName(podName)
+                        .waitUntilReady(300, TimeUnit.SECONDS);
+
+                // Track pod UID to detect recycling by StatefulSet after failover tests
+                var pod = client.pods().inNamespace(OPENSHIFT_NAMESPACE).withName(podName).get();
+                String currentUid = pod.getMetadata().getUid();
+                Path uidFile = Path.of("target", "." + podName + ".uid");
+                if (alreadyRunning && Files.exists(uidFile)) {
+                    String lastUid = Files.readString(uidFile).trim();
+                    if (!currentUid.equals(lastUid)) {
+                        log.info("Pod " + podName + " was recycled (UID changed) — HAProxy DNS is stale");
+                        anyPodRecycled = true;
+                    }
+                }
+                Files.writeString(uidFile, currentUid);
+
                 ByteArrayOutputStream baos = new ByteArrayOutputStream();
-                client.pods().inNamespace(OPENSHIFT_NAMESPACE).withName(deploymentName + "-" + i)
-                        .file("/opt/wildfly/standalone/deployments/" + serverDescriptor.getArchive().getName())
-                        .upload(Path.of("target", serverDescriptor.getArchive().getName()));
+                String archiveName = serverDescriptor.getArchive().getName();
+                Path localArchive = Path.of("target", archiveName);
+                String remotePath = "/opt/wildfly/standalone/deployments/" + archiveName;
+
+                boolean needsUpload = true;
+                if (alreadyRunning) {
+                    try {
+                        ByteArrayOutputStream checkOut = new ByteArrayOutputStream();
+                        try (var execWatch = client.pods().inNamespace(OPENSHIFT_NAMESPACE).withName(podName)
+                                .writingOutput(checkOut).writingError(checkOut)
+                                .exec("ls", remotePath)) {
+                            int exitCode = execWatch.exitCode().get(10, TimeUnit.SECONDS);
+                            if (exitCode != 0) {
+                                log.info("Archive " + archiveName + " missing on " + podName + " — will upload");
+                            } else {
+                                String localHash = computeContentHash(localArchive);
+                                Path hashFile = Path.of("target", "." + archiveName + "." + podName + ".deployed.hash");
+                                if (Files.exists(hashFile)) {
+                                    String lastHash = Files.readString(hashFile).trim();
+                                    if (localHash.equals(lastHash)) {
+                                        log.info("Archive " + archiveName + " unchanged on " + podName + " — skipping upload");
+                                        needsUpload = false;
+                                    }
+                                }
+                                if (needsUpload) {
+                                    Files.writeString(hashFile, localHash);
+                                }
+                            }
+                        }
+                    } catch (Exception e) {
+                        log.info("Could not check content hash for " + podName + ": " + e.getMessage());
+                    }
+                }
+                if (needsUpload) {
+                    client.pods().inNamespace(OPENSHIFT_NAMESPACE).withName(podName)
+                            .file(remotePath)
+                            .upload(localArchive);
+                }
                 if ((serverDescriptor.getPrincipal() != null) && (serverDescriptor.getPassword() != null)) {
-                    log.info("Adding application user for pod " + deploymentName + "-" + i);
-                    try (var execWatch = client.pods().inNamespace(OPENSHIFT_NAMESPACE).withName(deploymentName + "-" + i)
+                    log.info("Adding application user for pod " + podName);
+                    try (var execWatch = client.pods().inNamespace(OPENSHIFT_NAMESPACE).withName(podName)
                             .writingOutput(baos).writingError(baos)
                             .exec(String.format("/opt/wildfly/bin/add-user.sh -a %s %s",
                                     serverDescriptor.getPrincipal(), serverDescriptor.getPassword()).split(" "))) {
                         int exitCode = execWatch.exitCode().get(30, TimeUnit.SECONDS);
-                        log.info("add-user.sh exit code for " + deploymentName + "-" + i + ": " + exitCode);
+                        log.info("add-user.sh exit code for " + podName + ": " + exitCode);
                     }
                 }
+            }
+
+            if (anyPodRecycled) {
+                log.info("Restarting HAProxy to pick up new pod IP addresses");
+                client.pods().inNamespace(OPENSHIFT_NAMESPACE)
+                        .withLabel("app.kubernetes.io/instance", deploymentName)
+                        .withLabel("app.kubernetes.io/name", "haproxy")
+                        .delete();
+                waitForHAProxyReady(client, deploymentName);
             }
         }
 
         deployProxy(deploymentName, serverDescriptor.getReplicas());
+        setRouteTimeout(deploymentName);
+    }
+
+    private void setRouteTimeout(String deploymentName) {
+        try (OpenShiftClient client = new KubernetesClientBuilder().withConfig(openShiftConfig).build()
+                .adapt(OpenShiftClient.class)) {
+            String routeName = deploymentName + "-route";
+            for (int i = 0; i < 30; i++) {
+                var route = client.routes().inNamespace(OPENSHIFT_NAMESPACE).withName(routeName).get();
+                if (route != null) {
+                    route.getMetadata().getAnnotations()
+                            .put("haproxy.router.openshift.io/timeout", "300s");
+                    client.routes().inNamespace(OPENSHIFT_NAMESPACE).withName(routeName)
+                            .patch(route);
+                    log.info("Set route timeout to 300s for " + routeName);
+                    return;
+                }
+                Thread.sleep(1000);
+            }
+            log.warning("Route " + routeName + " not found — timeout not set");
+        } catch (Exception e) {
+            log.warning("Could not set route timeout: " + e.getMessage());
+        }
+    }
+
+    private void waitForHAProxyReady(OpenShiftClient client, String deploymentName) throws InterruptedException {
+        log.info("Waiting for new HAProxy pod to become ready...");
+        for (int attempt = 0; attempt < 60; attempt++) {
+            Thread.sleep(2000);
+            var haproxyPods = client.pods().inNamespace(OPENSHIFT_NAMESPACE)
+                    .withLabel("app.kubernetes.io/instance", deploymentName)
+                    .withLabel("app.kubernetes.io/name", "haproxy")
+                    .list().getItems();
+            for (var pod : haproxyPods) {
+                if (pod.getMetadata().getDeletionTimestamp() != null) {
+                    continue;
+                }
+                var conditions = pod.getStatus().getConditions();
+                boolean ready = conditions != null && conditions.stream()
+                        .anyMatch(c -> "Ready".equals(c.getType()) && "True".equals(c.getStatus()));
+                if (ready) {
+                    log.info("HAProxy pod " + pod.getMetadata().getName() + " is ready — waiting for backend health checks");
+                    Thread.sleep(5000);
+                    log.info("HAProxy restarted with fresh DNS resolution");
+                    return;
+                }
+            }
+        }
+        log.warning("HAProxy pod did not become ready in 120 seconds — proceeding anyway");
     }
 
     public void deployArquillianTestExecutor(String deploymentName, String archiveName, int replicas)
@@ -373,6 +483,28 @@ public class WildFlyOpenShiftContainer implements DeployableContainer<WildFlyOpe
                         .upload(Path.of("target", serviceArchive.getName()));
             }
         }
+    }
+
+    private static String computeContentHash(Path archivePath) throws Exception {
+        java.security.MessageDigest md = java.security.MessageDigest.getInstance("MD5");
+        try (java.util.zip.ZipInputStream zis = new java.util.zip.ZipInputStream(Files.newInputStream(archivePath))) {
+            java.util.zip.ZipEntry entry;
+            while ((entry = zis.getNextEntry()) != null) {
+                md.update(entry.getName().getBytes(StandardCharsets.UTF_8));
+                if (!entry.isDirectory()) {
+                    byte[] buf = new byte[8192];
+                    int n;
+                    while ((n = zis.read(buf)) != -1) {
+                        md.update(buf, 0, n);
+                    }
+                }
+            }
+        }
+        StringBuilder sb = new StringBuilder();
+        for (byte b : md.digest()) {
+            sb.append(String.format("%02x", b));
+        }
+        return sb.toString();
     }
 
     private StringAsset createDeploymentStructure(String deploymentName) {
@@ -468,7 +600,7 @@ public class WildFlyOpenShiftContainer implements DeployableContainer<WildFlyOpe
         StringBuilder csb = new StringBuilder((String) data.get("config"));
         for (int i = 0; i < replicas; i++) {
             csb.append(String.format(
-                    "  server node%d {{ .Release.Name }}-%d.{{ .Release.Name }}-headless.%s.svc.cluster.local:8080 check\n", i, i,
+                    "  server node%d {{ .Release.Name }}-%d.{{ .Release.Name }}-headless.%s.svc.cluster.local:8080 check resolvers kube_dns init-addr last,libc\n", i, i,
                     OPENSHIFT_NAMESPACE));
         }
         data.put("config", csb.toString());

@@ -8,6 +8,12 @@ config: |
   global
     log stdout format raw local0 debug
     maxconn 1024
+  resolvers kube_dns
+    parse-resolv-conf
+    resolve_retries 3
+    timeout resolve 1s
+    timeout retry  1s
+    hold valid 10s
   defaults
     log global
     timeout client 300s
