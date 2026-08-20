@@ -25,6 +25,8 @@ import org.wildfly.arquillian.openshift.cluster.bean.ExceptionBean;
 import org.wildfly.arquillian.openshift.cluster.bean.ExceptionThrower;
 import org.wildfly.arquillian.openshift.cluster.bean.ForwardingBean;
 import org.wildfly.arquillian.openshift.cluster.bean.ForwardingRemote;
+import org.wildfly.arquillian.openshift.cluster.bean.PassivationBean;
+import org.wildfly.arquillian.openshift.cluster.bean.PassivationRemote;
 import org.wildfly.arquillian.openshift.cluster.bean.MandatoryCounter;
 import org.wildfly.arquillian.openshift.cluster.bean.MandatoryCounterBean;
 import org.wildfly.arquillian.openshift.cluster.bean.RemovableBean;
@@ -68,6 +70,7 @@ public abstract class InClusterEjbAbstractTestCase {
                 TimeoutStatefulRemote.class, RemovableRemote.class,
                 ExceptionThrower.class, TestAppException.class);
         war.addClasses(AsyncEchoRemote.class, ForwardingRemote.class);
+        war.addClasses(PassivationRemote.class);
         war.addAsManifestResource("wildfly-config.xml");
         war.addAsManifestResource(new StringAsset(
                 "<jboss-deployment-structure xmlns=\"urn:jboss:deployment-structure:1.2\">" +
@@ -93,6 +96,7 @@ public abstract class InClusterEjbAbstractTestCase {
         jar.addClasses(ExceptionThrower.class, ExceptionBean.class, TestAppException.class);
         jar.addClasses(AsyncEchoRemote.class, AsyncEchoBean.class);
         jar.addClasses(ForwardingRemote.class, ForwardingBean.class);
+        jar.addClasses(PassivationRemote.class, PassivationBean.class);
         return new WildFlyServerDescriptor(jar)
                 .setReplicas(2)
                 .setPrincipal(PRINCIPAL)
@@ -323,6 +327,27 @@ public abstract class InClusterEjbAbstractTestCase {
             InitialContext ic = new InitialContext(table);
             return (ForwardingRemote) ic.lookup("java:service/ForwardingBean!"
                     + ForwardingRemote.class.getName());
+        });
+    }
+
+    protected PassivationRemote lookupPassivationBean() throws Exception {
+        AuthenticationConfiguration authConfig = AuthenticationConfiguration.empty()
+                .useName(PRINCIPAL)
+                .usePassword(PASSWORD);
+        AuthenticationContext authContext = AuthenticationContext.empty()
+                .with(MatchRule.ALL, authConfig);
+
+        return authContext.runCallable(() -> {
+            Hashtable<String, String> table = new Hashtable<>();
+            table.put(Context.INITIAL_CONTEXT_FACTORY, "org.wildfly.naming.client.WildFlyInitialContextFactory");
+            table.put(Context.PROVIDER_URL, "http://service-haproxy." + Constants.OPENSHIFT_NAMESPACE
+                    + ".svc.cluster.local:8080/wildfly-services");
+            table.put(Context.SECURITY_PRINCIPAL, PRINCIPAL);
+            table.put(Context.SECURITY_CREDENTIALS, PASSWORD);
+
+            InitialContext ic = new InitialContext(table);
+            return (PassivationRemote) ic.lookup("java:service/PassivationBean!"
+                    + PassivationRemote.class.getName() + "?stateful=true");
         });
     }
 }

@@ -1,0 +1,59 @@
+package org.wildfly.arquillian.openshift.cluster;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotNull;
+
+import org.jboss.arquillian.container.test.api.OperateOnDeployment;
+import org.jboss.arquillian.junit.Arquillian;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.wildfly.arquillian.openshift.incluster.failover.bean.Incrementor;
+import org.wildfly.arquillian.openshift.incluster.failover.bean.Result;
+import org.wildfly.arquillian.openshift.profile.InClusterEjbAbstractTestCase;
+
+@RunWith(Arquillian.class)
+public class CookiePathTestCase extends InClusterEjbAbstractTestCase {
+
+    @Test
+    @OperateOnDeployment("client")
+    public void testIndependentSessionsViaHAProxy() throws Exception {
+        Incrementor sessionA = lookupIncrementor("StatefulIncrementorBean", true);
+        Incrementor sessionB = lookupIncrementor("StatefulIncrementorBean", true);
+
+        Result<Integer> a1 = sessionA.increment();
+        assertNotNull(a1);
+        assertEquals("Session A first call", Integer.valueOf(1), a1.getValue());
+
+        Result<Integer> b1 = sessionB.increment();
+        assertNotNull(b1);
+        assertEquals("Session B first call", Integer.valueOf(1), b1.getValue());
+
+        Result<Integer> a2 = sessionA.increment();
+        assertNotNull(a2);
+        assertEquals("Session A second call should be independent", Integer.valueOf(2), a2.getValue());
+
+        Result<Integer> b2 = sessionB.increment();
+        assertNotNull(b2);
+        assertEquals("Session B second call should be independent", Integer.valueOf(2), b2.getValue());
+    }
+
+    @Test
+    @OperateOnDeployment("client")
+    public void testSessionAffinityThroughProxy() throws Exception {
+        Incrementor bean = lookupIncrementor("StatefulIncrementorBean", true);
+
+        Result<Integer> first = bean.increment();
+        assertNotNull(first);
+        String node = first.getNode();
+        assertNotNull("Node should not be null", node);
+
+        for (int i = 2; i <= 10; i++) {
+            Result<Integer> result = bean.increment();
+            assertNotNull(result);
+            assertEquals("Call " + i + " should return sequential value",
+                    Integer.valueOf(i), result.getValue());
+            assertEquals("All calls should hit the same node via cookie affinity",
+                    node, result.getNode());
+        }
+    }
+}

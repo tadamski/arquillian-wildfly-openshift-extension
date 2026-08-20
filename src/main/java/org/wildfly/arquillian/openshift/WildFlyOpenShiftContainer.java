@@ -221,11 +221,28 @@ public class WildFlyOpenShiftContainer implements DeployableContainer<WildFlyOpe
                 pm.provision(config);
             }
             configureTransactionTimeout(serverName);
+            configurePassivationCache(serverName);
             if (serverDescriptor.getReplicas() > 1) {
                 configureJGroupsTcpPing(serverName);
             }
             return true;
         }
+    }
+
+    private void configurePassivationCache(String serverName) throws IOException {
+        Path standaloneXml = Path.of(serverName, "standalone", "configuration", "standalone.xml");
+        if (!Files.exists(standaloneXml)) {
+            return;
+        }
+        String xml = Files.readString(standaloneXml, StandardCharsets.UTF_8);
+        if (!xml.contains("max-active-beans")) {
+            return;
+        }
+        xml = xml.replace(
+                "max-active-beans=\"10000\"",
+                "max-active-beans=\"5\"");
+        Files.writeString(standaloneXml, xml, StandardCharsets.UTF_8);
+        log.info("Configured max-active-beans to 5 for passivation testing in " + serverName);
     }
 
     private void configureTransactionTimeout(String serverName) throws IOException {
