@@ -17,6 +17,7 @@ import org.junit.runner.RunWith;
 import org.wildfly.arquillian.openshift.api.Constants;
 import org.wildfly.arquillian.openshift.api.WildFlyServerDescriptor;
 import org.jboss.shrinkwrap.api.asset.StringAsset;
+import org.wildfly.arquillian.openshift.cluster.bean.BackendEchoRemote;
 import org.wildfly.arquillian.openshift.cluster.bean.AsyncEchoBean;
 import org.wildfly.arquillian.openshift.cluster.bean.AsyncEchoRemote;
 import org.wildfly.arquillian.openshift.cluster.bean.BmtBean;
@@ -69,7 +70,7 @@ public abstract class InClusterEjbAbstractTestCase {
         war.addClasses(MandatoryCounter.class, BmtRemote.class,
                 TimeoutStatefulRemote.class, RemovableRemote.class,
                 ExceptionThrower.class, TestAppException.class);
-        war.addClasses(AsyncEchoRemote.class, ForwardingRemote.class);
+        war.addClasses(AsyncEchoRemote.class, ForwardingRemote.class, BackendEchoRemote.class);
         war.addClasses(PassivationRemote.class);
         war.addAsManifestResource("wildfly-config.xml");
         war.addAsManifestResource(new StringAsset(
