@@ -503,6 +503,14 @@ public class WildFlyOpenShiftContainer implements DeployableContainer<WildFlyOpe
                         int exitCode = execWatch.exitCode().get(30, TimeUnit.SECONDS);
                         log.info("add-user.sh exit code for " + podName + ": " + exitCode);
                     }
+                    log.info("Adding management user for pod " + podName);
+                    try (var execWatch = client.pods().inNamespace(OPENSHIFT_NAMESPACE).withName(podName)
+                            .writingOutput(baos).writingError(baos)
+                            .exec(String.format("/opt/wildfly/bin/add-user.sh %s %s",
+                                    serverDescriptor.getPrincipal(), serverDescriptor.getPassword()).split(" "))) {
+                        int exitCode = execWatch.exitCode().get(30, TimeUnit.SECONDS);
+                        log.info("add-user.sh (management) exit code for " + podName + ": " + exitCode);
+                    }
                 }
             }
 

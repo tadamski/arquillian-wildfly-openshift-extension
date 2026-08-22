@@ -2,9 +2,13 @@ package org.wildfly.arquillian.openshift.incluster.failover;
 
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
 import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Paths;
+import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.security.cert.X509Certificate;
 import java.util.logging.Logger;
@@ -135,5 +139,106 @@ public class KubernetesHelper {
             Thread.sleep(2000);
         }
         throw new RuntimeException("Timed out waiting for pod " + podName + " to become ready");
+    }
+
+    public static String getPodIp(String namespace, String podName) throws Exception {
+        String path = String.format("/api/v1/namespaces/%s/pods/%s", namespace, podName);
+        HttpsURLConnection conn = openConnection("GET", path);
+        if (conn.getResponseCode() != 200) {
+            throw new RuntimeException("Failed to get pod " + podName + ": HTTP " + conn.getResponseCode());
+        }
+        String body = readResponseBody(conn);
+        return extractJsonField(body, "podIP");
+    }
+
+    public static void managementOp(String podIp, String operation, String username, String password) throws Exception {
+        String mgmtUrl = "http://" + podIp + ":9990/management";
+        String jsonBody = "{\"operation\":\"" + operation + "\"}";
+        if ("suspend".equals(operation)) {
+            jsonBody = "{\"operation\":\"suspend\",\"suspend-timeout\":0}";
+        }
+
+        HttpURLConnection initial = (HttpURLConnection) new URL(mgmtUrl).openConnection();
+        initial.setRequestMethod("POST");
+        initial.setRequestProperty("Content-Type", "application/json");
+        initial.setDoOutput(true);
+        try (OutputStream os = initial.getOutputStream()) {
+            os.write(jsonBody.getBytes(StandardCharsets.UTF_8));
+        }
+        int code = initial.getResponseCode();
+        if (code != 401) {
+            log.info("Management op " + operation + " returned " + code + " (no auth needed)");
+            return;
+        }
+
+        String wwwAuth = initial.getHeaderField("WWW-Authenticate");
+        if (wwwAuth == null || !wwwAuth.startsWith("Digest")) {
+            throw new RuntimeException("Expected Digest auth challenge, got: " + wwwAuth);
+        }
+
+        String realm = extractAuthParam(wwwAuth, "realm");
+        String nonce = extractAuthParam(wwwAuth, "nonce");
+        String opaque = extractAuthParam(wwwAuth, "opaque");
+
+        String ha1 = md5Hex(username + ":" + realm + ":" + password);
+        String ha2 = md5Hex("POST:/management");
+        String nc = "00000001";
+        String cnonce = Long.toHexString(System.nanoTime());
+        String response = md5Hex(ha1 + ":" + nonce + ":" + nc + ":" + cnonce + ":auth:" + ha2);
+
+        String authHeader = String.format(
+                "Digest username=\"%s\", realm=\"%s\", nonce=\"%s\", uri=\"/management\", " +
+                "qop=auth, nc=%s, cnonce=\"%s\", response=\"%s\"",
+                username, realm, nonce, nc, cnonce, response);
+        if (opaque != null) {
+            authHeader += ", opaque=\"" + opaque + "\"";
+        }
+
+        HttpURLConnection authed = (HttpURLConnection) new URL(mgmtUrl).openConnection();
+        authed.setRequestMethod("POST");
+        authed.setRequestProperty("Content-Type", "application/json");
+        authed.setRequestProperty("Authorization", authHeader);
+        authed.setDoOutput(true);
+        try (OutputStream os = authed.getOutputStream()) {
+            os.write(jsonBody.getBytes(StandardCharsets.UTF_8));
+        }
+        int authCode = authed.getResponseCode();
+        log.info("Management op " + operation + " on " + podIp + " returned " + authCode);
+        if (authCode >= 400) {
+            String errBody = readPlainResponseBody(authed);
+            throw new RuntimeException("Management op " + operation + " failed: HTTP " + authCode + " " + errBody);
+        }
+    }
+
+    private static String extractAuthParam(String header, String param) {
+        String marker = param + "=\"";
+        int start = header.indexOf(marker);
+        if (start < 0) return null;
+        start += marker.length();
+        int end = header.indexOf("\"", start);
+        return end > start ? header.substring(start, end) : null;
+    }
+
+    private static String md5Hex(String input) throws Exception {
+        MessageDigest md = MessageDigest.getInstance("MD5");
+        byte[] digest = md.digest(input.getBytes(StandardCharsets.UTF_8));
+        StringBuilder sb = new StringBuilder();
+        for (byte b : digest) {
+            sb.append(String.format("%02x", b));
+        }
+        return sb.toString();
+    }
+
+    private static String readPlainResponseBody(HttpURLConnection conn) throws Exception {
+        try (BufferedReader reader = new BufferedReader(
+                new InputStreamReader(
+                        conn.getResponseCode() < 400 ? conn.getInputStream() : conn.getErrorStream()))) {
+            StringBuilder sb = new StringBuilder();
+            String line;
+            while ((line = reader.readLine()) != null) {
+                sb.append(line);
+            }
+            return sb.toString();
+        }
     }
 }
