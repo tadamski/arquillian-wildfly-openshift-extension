@@ -32,6 +32,9 @@ import org.wildfly.arquillian.openshift.cluster.bean.MandatoryCounter;
 import org.wildfly.arquillian.openshift.cluster.bean.MandatoryCounterBean;
 import org.wildfly.arquillian.openshift.cluster.bean.RemovableBean;
 import org.wildfly.arquillian.openshift.cluster.bean.RemovableRemote;
+import org.wildfly.arquillian.openshift.cluster.bean.ContextDataEcho;
+import org.wildfly.arquillian.openshift.cluster.bean.ContextDataEchoBean;
+import org.wildfly.arquillian.openshift.cluster.bean.ContextDataInterceptor;
 import org.wildfly.arquillian.openshift.cluster.bean.SyncCounter;
 import org.wildfly.arquillian.openshift.cluster.bean.SyncCounterBean;
 import org.wildfly.arquillian.openshift.cluster.bean.TestAppException;
@@ -80,6 +83,7 @@ public abstract class InClusterEjbAbstractTestCase {
         war.addClasses(AsyncEchoRemote.class, ForwardingRemote.class, BackendEchoRemote.class);
         war.addClasses(PassivationRemote.class);
         war.addClasses(SyncCounter.class);
+        war.addClasses(ContextDataEcho.class, ContextDataInterceptor.class);
         war.addAsManifestResource("wildfly-config.xml");
         war.addAsManifestResource(new StringAsset(
                 "<jboss-deployment-structure xmlns=\"urn:jboss:deployment-structure:1.2\">" +
@@ -107,6 +111,7 @@ public abstract class InClusterEjbAbstractTestCase {
         jar.addClasses(ForwardingRemote.class, ForwardingBean.class);
         jar.addClasses(PassivationRemote.class, PassivationBean.class);
         jar.addClasses(SyncCounter.class, SyncCounterBean.class);
+        jar.addClasses(ContextDataEcho.class, ContextDataEchoBean.class, ContextDataInterceptor.class);
         return new WildFlyServerDescriptor(jar)
                 .setReplicas(2)
                 .setPrincipal(PRINCIPAL)
@@ -379,6 +384,27 @@ public abstract class InClusterEjbAbstractTestCase {
             InitialContext ic = new InitialContext(table);
             return (SyncCounter) ic.lookup("java:service/SyncCounterBean!"
                     + SyncCounter.class.getName());
+        });
+    }
+
+    protected ContextDataEcho lookupContextDataEcho() throws Exception {
+        AuthenticationConfiguration authConfig = AuthenticationConfiguration.empty()
+                .useName(PRINCIPAL)
+                .usePassword(PASSWORD);
+        AuthenticationContext authContext = AuthenticationContext.empty()
+                .with(MatchRule.ALL, authConfig);
+
+        return authContext.runCallable(() -> {
+            Hashtable<String, String> table = new Hashtable<>();
+            table.put(Context.INITIAL_CONTEXT_FACTORY, "org.wildfly.naming.client.WildFlyInitialContextFactory");
+            table.put(Context.PROVIDER_URL, "http://service-haproxy." + Constants.OPENSHIFT_NAMESPACE
+                    + ".svc.cluster.local:8080/wildfly-services");
+            table.put(Context.SECURITY_PRINCIPAL, PRINCIPAL);
+            table.put(Context.SECURITY_CREDENTIALS, PASSWORD);
+
+            InitialContext ic = new InitialContext(table);
+            return (ContextDataEcho) ic.lookup("java:service/ContextDataEchoBean!"
+                    + ContextDataEcho.class.getName());
         });
     }
 }
