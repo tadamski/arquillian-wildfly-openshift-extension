@@ -16,6 +16,11 @@ import org.wildfly.security.auth.client.AuthenticationConfiguration;
 import org.wildfly.security.auth.client.AuthenticationContext;
 import org.wildfly.security.auth.client.MatchRule;
 
+/**
+ * Tests that the security authentication context survives pod failover. Verifies
+ * the caller principal before killing a pod, then re-looks up the bean and confirms
+ * the same principal is received on a different node after failover.
+ */
 @RunWith(Arquillian.class)
 public class SecuredEjbFailoverTestCase extends InClusterEjbAbstractTestCase {
 

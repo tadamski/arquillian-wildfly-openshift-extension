@@ -13,6 +13,11 @@ import org.wildfly.arquillian.openshift.cluster.bean.BmtRemote;
 import org.wildfly.arquillian.openshift.incluster.failover.bean.Result;
 import org.wildfly.arquillian.openshift.profile.InClusterEjbAbstractTestCase;
 
+/**
+ * Tests Bean-Managed Transaction (BMT) lifecycle over EJB-over-HTTP. Verifies that
+ * begin/commit and begin/rollback produce correct outcomes, and that the TX status
+ * returns to NO_TRANSACTION after both operations complete.
+ */
 @RunWith(Arquillian.class)
 public class BeanManagedTransactionTestCase extends InClusterEjbAbstractTestCase {
 

@@ -10,6 +10,11 @@ import org.wildfly.arquillian.openshift.incluster.failover.bean.Incrementor;
 import org.wildfly.arquillian.openshift.incluster.failover.bean.Result;
 import org.wildfly.arquillian.openshift.profile.InClusterEjbAbstractTestCase;
 
+/**
+ * Tests basic SFSB invocation over HTTP with 2 replicas. Calls increment() 20 times
+ * and verifies the counter is sequential (1..20) and all calls are routed to the
+ * same pod (session affinity).
+ */
 @RunWith(Arquillian.class)
 public class StatefulInvocationTestCase extends InClusterEjbAbstractTestCase {
 

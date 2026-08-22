@@ -12,6 +12,12 @@ import org.wildfly.arquillian.openshift.incluster.failover.bean.Incrementor;
 import org.wildfly.arquillian.openshift.incluster.failover.bean.Result;
 import org.wildfly.arquillian.openshift.profile.CrossDeploymentAbstractTestCase;
 
+/**
+ * Tests EJB lookup across two separate WildFly deployments (service and backend).
+ * Uses the CrossDeployment profile which provisions separate WildFly CRs for each
+ * deployment. Verifies that beans in both deployments can be located via JNDI and
+ * invoked independently, and that both deployments coexist without interference.
+ */
 @RunWith(Arquillian.class)
 public class CrossDeploymentLookupTestCase extends CrossDeploymentAbstractTestCase {
 

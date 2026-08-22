@@ -18,6 +18,12 @@ import org.wildfly.arquillian.openshift.incluster.failover.bean.Incrementor;
 import org.wildfly.arquillian.openshift.incluster.failover.bean.Result;
 import org.wildfly.arquillian.openshift.profile.InClusterEjbAbstractTestCase;
 
+/**
+ * Tests affinity behavior when SFSB and SLSB are used together with transactions.
+ * Within a TX, SLSB calls must all route to one pod (TX affinity). After TX commit,
+ * SLSB calls must distribute across pods again, while the SFSB remains pinned to
+ * its original node (session affinity survives TX lifecycle).
+ */
 @RunWith(Arquillian.class)
 public class MixedBeanAffinityTestCase extends InClusterEjbAbstractTestCase {
 

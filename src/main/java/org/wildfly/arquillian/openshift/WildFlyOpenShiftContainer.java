@@ -222,6 +222,8 @@ public class WildFlyOpenShiftContainer implements DeployableContainer<WildFlyOpe
             }
             configureTransactionTimeout(serverName);
             configurePassivationCache(serverName);
+            fixEjb3ModuleXml(serverName);
+            fixHttpClientModule(serverName);
             if (serverDescriptor.getReplicas() > 1) {
                 configureJGroupsTcpPing(serverName);
             }
@@ -243,6 +245,64 @@ public class WildFlyOpenShiftContainer implements DeployableContainer<WildFlyOpe
                 "max-active-beans=\"5\"");
         Files.writeString(standaloneXml, xml, StandardCharsets.UTF_8);
         log.info("Configured max-active-beans to 5 for passivation testing in " + serverName);
+    }
+
+    private void fixEjb3ModuleXml(String serverName) throws IOException {
+        Path moduleXml = Path.of(serverName, "modules", "system", "layers", "base",
+                "org", "jboss", "ejb3", "main", "module.xml");
+        if (!Files.exists(moduleXml)) {
+            return;
+        }
+        String xml = Files.readString(moduleXml, StandardCharsets.UTF_8);
+        if (xml.contains("jakarta.ejb.api")) {
+            return;
+        }
+        xml = xml.replace(
+                "</resources>",
+                "</resources>\n\n    <dependencies>\n" +
+                "        <module name=\"jakarta.ejb.api\"/>\n" +
+                "    </dependencies>");
+        Files.writeString(moduleXml, xml, StandardCharsets.UTF_8);
+        log.info("Patched org.jboss.ejb3 module to depend on jakarta.ejb.api in " + serverName);
+    }
+
+    private void fixHttpClientModule(String serverName) throws IOException {
+        Path moduleDir = Path.of(serverName, "modules", "system", "layers", "base",
+                "org", "wildfly", "http-client", "common", "main");
+        if (!Files.exists(moduleDir)) {
+            return;
+        }
+        Path moduleXml = moduleDir.resolve("module.xml");
+        String xml = Files.readString(moduleXml, StandardCharsets.UTF_8);
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("wildfly-http-client-common-([^\"]+)\\.jar").matcher(xml);
+        if (!m.find()) {
+            return;
+        }
+        String oldJarName = m.group(0);
+        Path oldJar = moduleDir.resolve(oldJarName);
+        Properties mavenProperties = new Properties();
+        mavenProperties.load(new FileInputStream("target/maven.properties"));
+        String snapshotVersion = mavenProperties.getProperty("version.wildfly.http.client");
+        if (snapshotVersion == null) {
+            return;
+        }
+        String newJarName = "wildfly-http-client-common-" + snapshotVersion + ".jar";
+        if (oldJarName.equals(newJarName)) {
+            return;
+        }
+        Path snapshotJar = Path.of(System.getProperty("user.home"), ".m2", "repository",
+                "org", "wildfly", "wildfly-http-client", "wildfly-http-client-common",
+                snapshotVersion, newJarName);
+        if (!Files.exists(snapshotJar)) {
+            log.warning("Cannot fix http-client module: jar not found at " + snapshotJar);
+            return;
+        }
+        Files.copy(snapshotJar, moduleDir.resolve(newJarName), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        Files.deleteIfExists(oldJar);
+        xml = xml.replace(oldJarName, newJarName);
+        Files.writeString(moduleXml, xml, StandardCharsets.UTF_8);
+        log.info("Replaced " + oldJarName + " with " + newJarName + " in " + serverName);
     }
 
     private void configureTransactionTimeout(String serverName) throws IOException {
@@ -329,6 +389,7 @@ public class WildFlyOpenShiftContainer implements DeployableContainer<WildFlyOpe
         // of some docker-java bug
         client.buildImageCmd().withDockerfile(new File(new File("Dockerfile").getAbsolutePath()))
                 .withBuildArg("server_dir", serverName)
+                .withNoCache(true)
                 .withTag(imageTag).exec(new BuildImageResultCallback()).awaitCompletion();
 
         log.info("Pushing Docker image for deployment " + serverName);

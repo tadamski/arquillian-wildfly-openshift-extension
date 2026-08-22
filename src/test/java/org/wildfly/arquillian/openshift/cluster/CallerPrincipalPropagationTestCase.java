@@ -13,6 +13,11 @@ import org.wildfly.security.auth.client.AuthenticationConfiguration;
 import org.wildfly.security.auth.client.AuthenticationContext;
 import org.wildfly.security.auth.client.MatchRule;
 
+/**
+ * Tests that the security principal is correctly propagated from the client to the
+ * remote EJB over HTTP. Expects the caller principal on the server side to match
+ * the configured authentication identity ("alice").
+ */
 @RunWith(Arquillian.class)
 public class CallerPrincipalPropagationTestCase extends InClusterEjbAbstractTestCase {
 

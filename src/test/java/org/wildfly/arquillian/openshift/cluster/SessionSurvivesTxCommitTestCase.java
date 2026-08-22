@@ -12,6 +12,12 @@ import org.wildfly.arquillian.openshift.incluster.failover.bean.Incrementor;
 import org.wildfly.arquillian.openshift.incluster.failover.bean.Result;
 import org.wildfly.arquillian.openshift.profile.InClusterEjbAbstractTestCase;
 
+/**
+ * Tests that SFSB session state (counter) survives a UserTransaction commit.
+ * Establishes a session before the TX, increments within the TX, then continues
+ * incrementing after commit. Expects the counter to remain sequential and the
+ * SFSB to stay pinned to the same node throughout.
+ */
 @RunWith(Arquillian.class)
 public class SessionSurvivesTxCommitTestCase extends InClusterEjbAbstractTestCase {
 

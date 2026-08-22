@@ -14,6 +14,11 @@ import org.wildfly.arquillian.openshift.incluster.failover.bean.Incrementor;
 import org.wildfly.arquillian.openshift.incluster.failover.bean.Result;
 import org.wildfly.arquillian.openshift.profile.InClusterEjbAbstractTestCase;
 
+/**
+ * Tests SLSB load distribution across pods. Makes 20 SLSB calls and verifies
+ * they are distributed across at least 2 different pods (no sticky affinity
+ * outside a TX context).
+ */
 @RunWith(Arquillian.class)
 public class StatelessDistributionTestCase extends InClusterEjbAbstractTestCase {
 

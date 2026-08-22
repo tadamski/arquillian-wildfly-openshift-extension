@@ -12,6 +12,11 @@ import org.junit.Assert;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 
+/**
+ * Tests basic outside-cluster REST invocation via OpenShift route. Deploys a simple
+ * WAR with a JAX-RS endpoint, then calls it from outside the cluster (@RunAsClient)
+ * through the route URL. Expects the endpoint to return "foobar" for param "foo".
+ */
 @RunWith(Arquillian.class)
 @RunAsClient
 public class OutsideClusterInvocationTestCase {

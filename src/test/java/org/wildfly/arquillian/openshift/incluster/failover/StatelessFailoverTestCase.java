@@ -18,6 +18,10 @@ import org.wildfly.arquillian.openshift.incluster.failover.bean.Incrementor;
 import org.wildfly.arquillian.openshift.incluster.failover.bean.Result;
 import org.wildfly.arquillian.openshift.profile.InClusterEjbAbstractTestCase;
 
+/**
+ * Tests SLSB failover after pod death. Confirms calls distribute across both pods,
+ * kills one pod, then verifies all subsequent calls route to the surviving pod.
+ */
 @RunWith(Arquillian.class)
 public class StatelessFailoverTestCase extends InClusterEjbAbstractTestCase {
 

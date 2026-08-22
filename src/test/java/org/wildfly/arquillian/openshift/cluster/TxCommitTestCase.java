@@ -12,6 +12,10 @@ import org.wildfly.arquillian.openshift.incluster.failover.bean.Incrementor;
 import org.wildfly.arquillian.openshift.incluster.failover.bean.Result;
 import org.wildfly.arquillian.openshift.profile.InClusterEjbAbstractTestCase;
 
+/**
+ * Tests basic client-side UserTransaction commit over EJB-over-HTTP. Begins a TX,
+ * invokes a SLSB, and commits. Expects the operation to complete without errors.
+ */
 @RunWith(Arquillian.class)
 public class TxCommitTestCase extends InClusterEjbAbstractTestCase {
 

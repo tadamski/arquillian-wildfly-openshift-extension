@@ -18,6 +18,11 @@ import org.wildfly.arquillian.openshift.incluster.failover.bean.Incrementor;
 import org.wildfly.arquillian.openshift.incluster.failover.bean.Result;
 import org.wildfly.arquillian.openshift.profile.InClusterEjbAbstractTestCase;
 
+/**
+ * Tests that TX affinity does not leak after commit. Verifies SLSB calls are
+ * pinned to one pod during a TX, then distribute again after the TX ends. This
+ * catches bugs where stale TX affinity persists beyond the transaction boundary.
+ */
 @RunWith(Arquillian.class)
 public class TxAffinityLeakTestCase extends InClusterEjbAbstractTestCase {
 

@@ -14,6 +14,11 @@ import org.wildfly.arquillian.openshift.cluster.bean.TimeoutStatefulRemote;
 import org.wildfly.arquillian.openshift.incluster.failover.bean.Result;
 import org.wildfly.arquillian.openshift.profile.InClusterEjbAbstractTestCase;
 
+/**
+ * Tests @StatefulTimeout on a clustered SFSB. Invokes the bean twice to establish
+ * state, sleeps 10 seconds to exceed the timeout, then expects NoSuchEJBException
+ * on the next call — proving the container removed the timed-out instance.
+ */
 @RunWith(Arquillian.class)
 public class StatefulTimeoutTestCase extends InClusterEjbAbstractTestCase {
 

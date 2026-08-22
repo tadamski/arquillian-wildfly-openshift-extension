@@ -14,6 +14,11 @@ import org.wildfly.arquillian.openshift.incluster.failover.bean.Incrementor;
 import org.wildfly.arquillian.openshift.incluster.failover.bean.Result;
 import org.wildfly.arquillian.openshift.profile.InClusterEjbAbstractTestCase;
 
+/**
+ * Tests UserTransaction timeout handling over HTTP. Sets a 2-second TX timeout and
+ * invokes a slow bean (5s sleep) — expects a timeout/rollback exception. Also
+ * verifies that a normal TX with default timeout succeeds.
+ */
 @RunWith(Arquillian.class)
 public class TxTimeoutTestCase extends InClusterEjbAbstractTestCase {
 

@@ -50,6 +50,11 @@ import org.wildfly.security.auth.client.AuthenticationConfiguration;
 import org.wildfly.security.auth.client.AuthenticationContext;
 import org.wildfly.security.auth.client.MatchRule;
 
+/**
+ * Base profile for in-cluster EJB-over-HTTP tests. Defines two deployments: a client
+ * WAR (test executor) and a service JAR (all EJB beans, 2 replicas). Provides JNDI
+ * lookup helpers for all bean types. Most cluster/ and failover/ tests extend this.
+ */
 @RunWith(Arquillian.class)
 public abstract class InClusterEjbAbstractTestCase {
 

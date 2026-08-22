@@ -12,6 +12,11 @@ import org.wildfly.arquillian.openshift.cluster.bean.RemovableRemote;
 import org.wildfly.arquillian.openshift.incluster.failover.bean.Result;
 import org.wildfly.arquillian.openshift.profile.InClusterEjbAbstractTestCase;
 
+/**
+ * Tests @Remove method handling for SFSBs over HTTP. Calls invoke() 3 times to
+ * build state, then calls finish() (@Remove). Any subsequent invoke() must throw
+ * an exception since the bean instance has been destroyed.
+ */
 @RunWith(Arquillian.class)
 public class StatefulRemoveTestCase extends InClusterEjbAbstractTestCase {
 

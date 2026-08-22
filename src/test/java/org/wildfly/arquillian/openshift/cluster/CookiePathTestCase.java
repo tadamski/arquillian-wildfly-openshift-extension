@@ -11,6 +11,12 @@ import org.wildfly.arquillian.openshift.incluster.failover.bean.Incrementor;
 import org.wildfly.arquillian.openshift.incluster.failover.bean.Result;
 import org.wildfly.arquillian.openshift.profile.InClusterEjbAbstractTestCase;
 
+/**
+ * Tests HTTP invoker cookie path handling for SFSB sessions behind HAProxy.
+ * Verifies that two independent SFSB proxies maintain separate sessions with
+ * independent counters, and that session affinity is preserved across 10
+ * consecutive calls via cookie-based routing.
+ */
 @RunWith(Arquillian.class)
 public class CookiePathTestCase extends InClusterEjbAbstractTestCase {
 

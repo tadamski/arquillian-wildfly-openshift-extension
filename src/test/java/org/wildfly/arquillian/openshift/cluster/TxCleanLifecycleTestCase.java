@@ -14,6 +14,11 @@ import org.wildfly.arquillian.openshift.incluster.failover.bean.Incrementor;
 import org.wildfly.arquillian.openshift.incluster.failover.bean.Result;
 import org.wildfly.arquillian.openshift.profile.InClusterEjbAbstractTestCase;
 
+/**
+ * Tests clean TX lifecycle over HTTP. Verifies that commit→rollback→commit cycles
+ * leave no stale TX state, and that a MANDATORY bean can be called successfully
+ * across multiple TX cycles with alternating commit/rollback outcomes.
+ */
 @RunWith(Arquillian.class)
 public class TxCleanLifecycleTestCase extends InClusterEjbAbstractTestCase {
 

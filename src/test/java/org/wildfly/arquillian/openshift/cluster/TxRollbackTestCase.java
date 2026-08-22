@@ -12,6 +12,10 @@ import org.wildfly.arquillian.openshift.incluster.failover.bean.Incrementor;
 import org.wildfly.arquillian.openshift.incluster.failover.bean.Result;
 import org.wildfly.arquillian.openshift.profile.InClusterEjbAbstractTestCase;
 
+/**
+ * Tests basic client-side UserTransaction rollback over EJB-over-HTTP. Begins a TX,
+ * invokes a SLSB, and rolls back. Expects the rollback to complete cleanly.
+ */
 @RunWith(Arquillian.class)
 public class TxRollbackTestCase extends InClusterEjbAbstractTestCase {
 

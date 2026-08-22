@@ -13,6 +13,12 @@ import org.wildfly.arquillian.openshift.api.WildFlyServerDescriptor;
 import javax.naming.InitialContext;
 import javax.naming.NamingException;
 
+/**
+ * Tests CMT MANDATORY transaction propagation over EJB-over-HTTP with a PostgreSQL
+ * datasource. Uses its own profile with a "pgservice" deployment that includes
+ * the postgresql-default-datasource Galleon layer. The client calls
+ * performFooTransaction() which persists data in a TX, then verifies the count.
+ */
 @RunWith(Arquillian.class)
 public class LocalTransactionTestCase {
 

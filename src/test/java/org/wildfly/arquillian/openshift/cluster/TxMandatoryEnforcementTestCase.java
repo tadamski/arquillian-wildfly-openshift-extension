@@ -15,6 +15,11 @@ import org.wildfly.arquillian.openshift.cluster.bean.MandatoryCounter;
 import org.wildfly.arquillian.openshift.incluster.failover.bean.Result;
 import org.wildfly.arquillian.openshift.profile.InClusterEjbAbstractTestCase;
 
+/**
+ * Tests @TransactionAttribute(MANDATORY) enforcement over HTTP. Calling a MANDATORY
+ * bean without a TX must throw EJBException. Calling it within a TX must succeed.
+ * Also tests commit/rollback cycles to verify MANDATORY enforcement is consistent.
+ */
 @RunWith(Arquillian.class)
 public class TxMandatoryEnforcementTestCase extends InClusterEjbAbstractTestCase {
 

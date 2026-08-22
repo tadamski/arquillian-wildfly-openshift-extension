@@ -16,6 +16,11 @@ import org.wildfly.arquillian.openshift.incluster.failover.bean.Incrementor;
 import org.wildfly.arquillian.openshift.incluster.failover.bean.Result;
 import org.wildfly.arquillian.openshift.profile.InClusterEjbAbstractTestCase;
 
+/**
+ * Tests that sequential transactions are independent — each TX pins SLSB calls
+ * to one pod, but after commit the affinity releases. Runs 5 TX cycles, verifying
+ * within-TX affinity and post-commit distribution each time.
+ */
 @RunWith(Arquillian.class)
 public class SequentialTxIndependenceTestCase extends InClusterEjbAbstractTestCase {
 

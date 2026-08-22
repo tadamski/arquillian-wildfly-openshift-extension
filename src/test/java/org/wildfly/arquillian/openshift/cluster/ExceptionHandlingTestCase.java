@@ -14,6 +14,11 @@ import org.wildfly.arquillian.openshift.cluster.bean.ExceptionThrower;
 import org.wildfly.arquillian.openshift.cluster.bean.TestAppException;
 import org.wildfly.arquillian.openshift.profile.InClusterEjbAbstractTestCase;
 
+/**
+ * Tests EJB exception handling over HTTP transport. Verifies that system exceptions
+ * (RuntimeException) are wrapped in EJBException per spec, while application
+ * exceptions (@ApplicationException) propagate unwrapped to the client.
+ */
 @RunWith(Arquillian.class)
 public class ExceptionHandlingTestCase extends InClusterEjbAbstractTestCase {
 

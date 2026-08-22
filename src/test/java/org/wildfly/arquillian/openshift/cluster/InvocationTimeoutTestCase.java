@@ -14,6 +14,11 @@ import org.wildfly.arquillian.openshift.incluster.failover.bean.Incrementor;
 import org.wildfly.arquillian.openshift.incluster.failover.bean.Result;
 import org.wildfly.arquillian.openshift.profile.InClusterEjbAbstractTestCase;
 
+/**
+ * Tests EJBClient.setInvocationTimeout() over HTTP. Sets a 2-second timeout on a
+ * slow bean that sleeps 5 seconds — expects a timeout exception. Also verifies
+ * that a normal (fast) invocation succeeds without timeout issues.
+ */
 @RunWith(Arquillian.class)
 public class InvocationTimeoutTestCase extends InClusterEjbAbstractTestCase {
 

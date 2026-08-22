@@ -12,6 +12,11 @@ import org.wildfly.arquillian.openshift.incluster.failover.bean.Incrementor;
 import org.wildfly.arquillian.openshift.incluster.failover.bean.Result;
 import org.wildfly.arquillian.openshift.profile.InClusterEjbAbstractTestCase;
 
+/**
+ * Tests SFSB failover after pod death. Establishes session affinity with 20 calls,
+ * kills the target pod, then verifies the counter state is preserved on the
+ * failover node and affinity sticks to the new pod for subsequent calls.
+ */
 @RunWith(Arquillian.class)
 public class StatefulFailoverTestCase extends InClusterEjbAbstractTestCase {
 

@@ -14,6 +14,12 @@ import org.wildfly.arquillian.openshift.cluster.bean.PassivationRemote;
 import org.wildfly.arquillian.openshift.incluster.failover.bean.Result;
 import org.wildfly.arquillian.openshift.profile.InClusterEjbAbstractTestCase;
 
+/**
+ * Tests SFSB passivation/activation lifecycle with max-active-beans=5. Creates 13
+ * SFSB instances to exceed the limit, then checks that the original bean was
+ * passivated and subsequently activated when accessed again. Expects both
+ * wasPassivated() and wasActivated() to return true.
+ */
 @RunWith(Arquillian.class)
 public class StatefulPassivationTestCase extends InClusterEjbAbstractTestCase {
 

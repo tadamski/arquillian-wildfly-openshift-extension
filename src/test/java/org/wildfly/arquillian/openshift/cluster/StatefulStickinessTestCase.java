@@ -7,6 +7,11 @@ import org.junit.runner.RunWith;
 import org.wildfly.arquillian.openshift.incluster.stateful.StatefulRemote;
 import org.wildfly.arquillian.openshift.profile.InClusterEjbAbstractTestCase;
 
+/**
+ * Tests basic SFSB session stickiness over HTTP with 2 replicas. Invokes a stateful
+ * bean 100 times — all calls must be routed to the same pod via HAProxy cookie
+ * affinity without losing the session.
+ */
 @RunWith(Arquillian.class)
 public class StatefulStickinessTestCase extends InClusterEjbAbstractTestCase {
 

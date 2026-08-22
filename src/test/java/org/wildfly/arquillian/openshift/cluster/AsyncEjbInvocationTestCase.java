@@ -16,6 +16,11 @@ import org.wildfly.arquillian.openshift.cluster.bean.AsyncEchoRemote;
 import org.wildfly.arquillian.openshift.incluster.failover.bean.Result;
 import org.wildfly.arquillian.openshift.profile.InClusterEjbAbstractTestCase;
 
+/**
+ * Tests @Asynchronous EJB invocation over HTTP. Verifies that a single async call
+ * returns the correct result via Future.get(), and that multiple concurrent async
+ * calls each complete independently with correct values.
+ */
 @RunWith(Arquillian.class)
 public class AsyncEjbInvocationTestCase extends InClusterEjbAbstractTestCase {
 

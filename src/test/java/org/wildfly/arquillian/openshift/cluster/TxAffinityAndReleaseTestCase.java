@@ -18,6 +18,11 @@ import org.wildfly.arquillian.openshift.incluster.failover.bean.Incrementor;
 import org.wildfly.arquillian.openshift.incluster.failover.bean.Result;
 import org.wildfly.arquillian.openshift.profile.InClusterEjbAbstractTestCase;
 
+/**
+ * Tests TX-scoped SLSB affinity and its release. Within a UserTransaction, all
+ * 20 SLSB calls must route to the same pod. After commit, the next 20 calls
+ * must distribute across pods — confirming TX affinity is released on commit.
+ */
 @RunWith(Arquillian.class)
 public class TxAffinityAndReleaseTestCase extends InClusterEjbAbstractTestCase {
 

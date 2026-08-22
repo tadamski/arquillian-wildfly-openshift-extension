@@ -15,6 +15,12 @@ import javax.naming.InitialContext;
 import javax.naming.NamingException;
 import java.util.Hashtable;
 
+/**
+ * Tests external-to-cluster SFSB invocation. Runs @RunAsClient (outside pods),
+ * performs JNDI lookup via the OpenShift route URL, and invokes the stateful bean
+ * 100 times. Verifies that external EJB-over-HTTP connectivity and session
+ * stickiness work through the OpenShift route.
+ */
 @RunWith(Arquillian.class)
 public class SimpleExternalStatefulTestCase {
 
