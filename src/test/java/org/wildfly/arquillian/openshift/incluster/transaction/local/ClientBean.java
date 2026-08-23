@@ -6,9 +6,9 @@ import jakarta.ejb.TransactionAttributeType;
 import org.junit.Assert;
 import org.wildfly.arquillian.openshift.api.Constants;
 
-import javax.naming.Context;
-import javax.naming.InitialContext;
-import javax.naming.NamingException;
+import jakarta.naming.Context;
+import jakarta.naming.InitialContext;
+import jakarta.naming.NamingException;
 import java.util.Hashtable;
 
 @Stateless

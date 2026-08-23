@@ -10,9 +10,9 @@ import org.junit.runner.RunWith;
 import org.wildfly.arquillian.openshift.api.Constants;
 import org.wildfly.arquillian.openshift.api.WildFlyServerDescriptor;
 
-import javax.naming.Context;
-import javax.naming.InitialContext;
-import javax.naming.NamingException;
+import jakarta.naming.Context;
+import jakarta.naming.InitialContext;
+import jakarta.naming.NamingException;
 import java.util.Hashtable;
 
 /**

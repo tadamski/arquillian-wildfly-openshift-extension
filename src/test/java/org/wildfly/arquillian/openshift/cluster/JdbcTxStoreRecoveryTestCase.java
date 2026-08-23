@@ -7,8 +7,8 @@ import java.util.HashSet;
 import java.util.Hashtable;
 import java.util.Set;
 
-import javax.naming.Context;
-import javax.naming.InitialContext;
+import jakarta.naming.Context;
+import jakarta.naming.InitialContext;
 
 import jakarta.transaction.Status;
 import jakarta.transaction.UserTransaction;

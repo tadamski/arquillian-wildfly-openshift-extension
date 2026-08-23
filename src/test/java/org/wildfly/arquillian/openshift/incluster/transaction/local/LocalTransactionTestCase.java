@@ -10,8 +10,8 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.wildfly.arquillian.openshift.api.WildFlyServerDescriptor;
 
-import javax.naming.InitialContext;
-import javax.naming.NamingException;
+import jakarta.naming.InitialContext;
+import jakarta.naming.NamingException;
 
 /**
  * Tests CMT MANDATORY transaction propagation over EJB-over-HTTP with a PostgreSQL

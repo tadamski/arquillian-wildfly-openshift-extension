@@ -52,8 +52,6 @@ public class TxForwardingFailoverTestCase extends InClusterEjbAbstractTestCase {
                 uniqueNodes.size() >= 2);
 
         String podToKill = nodes.get(0);
-        String survivor = nodes.stream().filter(n -> !n.equals(podToKill)).findFirst()
-                .orElseThrow(() -> new AssertionError("All calls went to same pod"));
 
         UserTransaction utx = lookupUserTransaction();
         utx.begin();
