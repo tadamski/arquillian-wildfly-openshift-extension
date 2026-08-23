@@ -37,6 +37,8 @@ import org.wildfly.arquillian.openshift.cluster.bean.ContextDataEchoBean;
 import org.wildfly.arquillian.openshift.cluster.bean.ContextDataInterceptor;
 import org.wildfly.arquillian.openshift.cluster.bean.RequiresNewCounterBean;
 import org.wildfly.arquillian.openshift.cluster.bean.RequiresNewCounterRemote;
+import org.wildfly.arquillian.openshift.cluster.bean.RollbackMarkerBean;
+import org.wildfly.arquillian.openshift.cluster.bean.RollbackMarkerRemote;
 import org.wildfly.arquillian.openshift.cluster.bean.SyncCounter;
 import org.wildfly.arquillian.openshift.cluster.bean.SyncCounterBean;
 import org.wildfly.arquillian.openshift.cluster.bean.TestAppException;
@@ -83,6 +85,7 @@ public abstract class InClusterEjbAbstractTestCase {
                 TimeoutStatefulRemote.class, RemovableRemote.class,
                 ExceptionThrower.class, TestAppException.class);
         war.addClasses(RequiresNewCounterRemote.class);
+        war.addClasses(RollbackMarkerRemote.class);
         war.addClasses(AsyncEchoRemote.class, ForwardingRemote.class, BackendEchoRemote.class);
         war.addClasses(PassivationRemote.class);
         war.addClasses(SyncCounter.class);
@@ -107,6 +110,7 @@ public abstract class InClusterEjbAbstractTestCase {
         jar.addClasses(StatefulBean.class, StatefulRemote.class);
         jar.addClasses(MandatoryCounter.class, MandatoryCounterBean.class);
         jar.addClasses(RequiresNewCounterRemote.class, RequiresNewCounterBean.class);
+        jar.addClasses(RollbackMarkerRemote.class, RollbackMarkerBean.class);
         jar.addClasses(BmtRemote.class, BmtBean.class);
         jar.addClasses(TimeoutStatefulRemote.class, TimeoutStatefulBean.class);
         jar.addClasses(RemovableRemote.class, RemovableBean.class);
@@ -247,5 +251,11 @@ public abstract class InClusterEjbAbstractTestCase {
         InitialContext ic = createInitialContext("service");
         return (RequiresNewCounterRemote) ic.lookup("java:service/RequiresNewCounterBean!"
                 + RequiresNewCounterRemote.class.getName());
+    }
+
+    protected RollbackMarkerRemote lookupRollbackMarker() throws Exception {
+        InitialContext ic = createInitialContext("service");
+        return (RollbackMarkerRemote) ic.lookup("java:service/RollbackMarkerBean!"
+                + RollbackMarkerRemote.class.getName());
     }
 }
