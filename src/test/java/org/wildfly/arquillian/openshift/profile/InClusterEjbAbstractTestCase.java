@@ -37,6 +37,8 @@ import org.wildfly.arquillian.openshift.cluster.bean.ContextDataEchoBean;
 import org.wildfly.arquillian.openshift.cluster.bean.ContextDataInterceptor;
 import org.wildfly.arquillian.openshift.cluster.bean.AppExceptionThrowerBean;
 import org.wildfly.arquillian.openshift.cluster.bean.AppExceptionThrowerRemote;
+import org.wildfly.arquillian.openshift.cluster.bean.NeverTxBean;
+import org.wildfly.arquillian.openshift.cluster.bean.NeverTxBeanRemote;
 import org.wildfly.arquillian.openshift.cluster.bean.RequiresNewCounterBean;
 import org.wildfly.arquillian.openshift.cluster.bean.RequiresNewCounterRemote;
 import org.wildfly.arquillian.openshift.cluster.bean.RollbackAppException;
@@ -90,6 +92,7 @@ public abstract class InClusterEjbAbstractTestCase {
         war.addClasses(RequiresNewCounterRemote.class);
         war.addClasses(RollbackMarkerRemote.class);
         war.addClasses(AppExceptionThrowerRemote.class, RollbackAppException.class);
+        war.addClasses(NeverTxBeanRemote.class);
         war.addClasses(AsyncEchoRemote.class, ForwardingRemote.class, BackendEchoRemote.class);
         war.addClasses(PassivationRemote.class);
         war.addClasses(SyncCounter.class);
@@ -116,6 +119,7 @@ public abstract class InClusterEjbAbstractTestCase {
         jar.addClasses(RequiresNewCounterRemote.class, RequiresNewCounterBean.class);
         jar.addClasses(RollbackMarkerRemote.class, RollbackMarkerBean.class);
         jar.addClasses(AppExceptionThrowerRemote.class, AppExceptionThrowerBean.class, RollbackAppException.class);
+        jar.addClasses(NeverTxBeanRemote.class, NeverTxBean.class);
         jar.addClasses(BmtRemote.class, BmtBean.class);
         jar.addClasses(TimeoutStatefulRemote.class, TimeoutStatefulBean.class);
         jar.addClasses(RemovableRemote.class, RemovableBean.class);
@@ -268,5 +272,11 @@ public abstract class InClusterEjbAbstractTestCase {
         InitialContext ic = createInitialContext("service");
         return (AppExceptionThrowerRemote) ic.lookup("java:service/AppExceptionThrowerBean!"
                 + AppExceptionThrowerRemote.class.getName());
+    }
+
+    protected NeverTxBeanRemote lookupNeverTxBean() throws Exception {
+        InitialContext ic = createInitialContext("service");
+        return (NeverTxBeanRemote) ic.lookup("java:service/NeverTxBean!"
+                + NeverTxBeanRemote.class.getName());
     }
 }
