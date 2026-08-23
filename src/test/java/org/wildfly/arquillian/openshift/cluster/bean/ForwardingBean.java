@@ -1,6 +1,6 @@
 package org.wildfly.arquillian.openshift.cluster.bean;
 
-import jakarta.naming.InitialContext;
+import javax.naming.InitialContext;
 
 import jakarta.annotation.security.PermitAll;
 import jakarta.ejb.Remote;

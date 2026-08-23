@@ -2,8 +2,8 @@ package org.wildfly.arquillian.openshift.profile;
 
 import java.util.Hashtable;
 
-import jakarta.naming.Context;
-import jakarta.naming.InitialContext;
+import javax.naming.Context;
+import javax.naming.InitialContext;
 
 import jakarta.transaction.Status;
 import jakarta.transaction.UserTransaction;
@@ -69,8 +69,9 @@ public abstract class InClusterEjbAbstractTestCase {
     @Deployment(name = "client")
     public static WebArchive client() {
         WebArchive war = ShrinkWrap.create(WebArchive.class, "client.war");
-        // Add only the non-test infrastructure packages (no test classes, no JUnit deps)
         war.addPackages(false,
+                "org.wildfly.arquillian.openshift.profile",
+                "org.wildfly.arquillian.openshift.cluster",
                 "org.wildfly.arquillian.openshift.incluster.failover",
                 "org.wildfly.arquillian.openshift.incluster.transaction.affinity");
         war.addClasses(Incrementor.class, Result.class);
