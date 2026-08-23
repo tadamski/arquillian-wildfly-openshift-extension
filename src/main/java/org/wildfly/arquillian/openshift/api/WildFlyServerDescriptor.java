@@ -28,6 +28,7 @@ public class WildFlyServerDescriptor implements Descriptor {
     private int replicas;
     private String principal;
     private String password;
+    private boolean jdbcTxStore;
 
     public WildFlyServerDescriptor(Archive<?> archive) {
         this.archive = archive;
@@ -91,6 +92,9 @@ public class WildFlyServerDescriptor implements Descriptor {
                 sb.append(l);
             }
         }
+        if (jdbcTxStore) {
+            sb.append("-jdbctxstore");
+        }
         String result = "";
         try {
             result = encodeSHA256(
@@ -133,6 +137,15 @@ public class WildFlyServerDescriptor implements Descriptor {
 
     public String getPassword() {
         return password;
+    }
+
+    public WildFlyServerDescriptor setJdbcTxStore(boolean jdbcTxStore) {
+        this.jdbcTxStore = jdbcTxStore;
+        return this;
+    }
+
+    public boolean isJdbcTxStore() {
+        return jdbcTxStore;
     }
 
     @Override

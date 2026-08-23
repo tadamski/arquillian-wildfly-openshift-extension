@@ -230,6 +230,9 @@ public class WildFlyOpenShiftContainer implements DeployableContainer<WildFlyOpe
                 pm.provision(config);
             }
             configureTransactionTimeout(serverName);
+            if (serverDescriptor.isJdbcTxStore()) {
+                configureJdbcTxStore(serverName);
+            }
             configurePassivationCache(serverName);
             fixEjb3ModuleXml(serverName);
             fixHttpClientModule(serverName);
@@ -379,6 +382,32 @@ public class WildFlyOpenShiftContainer implements DeployableContainer<WildFlyOpe
                 "recovery-listener=\"true\"");
         Files.writeString(standaloneXml, xml, StandardCharsets.UTF_8);
         log.info("Configured transaction timeout, unique node-identifier, and recovery listener for " + serverName);
+    }
+
+    private void configureJdbcTxStore(String serverName) throws IOException {
+        Path standaloneXml = Path.of(serverName, "standalone", "configuration", "standalone.xml");
+        if (!Files.exists(standaloneXml)) {
+            return;
+        }
+        String xml = Files.readString(standaloneXml, StandardCharsets.UTF_8);
+        xml = xml.replace(
+                "<object-store path=\"tx-object-store\" relative-to=\"jboss.server.data.dir\"/>",
+                "<object-store path=\"tx-object-store\" relative-to=\"jboss.server.data.dir\"/>\n" +
+                "                    <jdbc-store datasource-jndi-name=\"java:jboss/datasources/TxStoreDS\"/>");
+        xml = xml.replace(
+                "<drivers>",
+                "<datasource jta=\"false\" jndi-name=\"java:jboss/datasources/TxStoreDS\"" +
+                " pool-name=\"TxStoreDS\" enabled=\"true\">\n" +
+                "                        <connection-url>jdbc:postgresql://" +
+                "${env.POSTGRESQL_HOST:localhost}:${env.POSTGRESQL_PORT:5432}/" +
+                "${env.POSTGRESQL_DATABASE}</connection-url>\n" +
+                "                        <driver>postgresql</driver>\n" +
+                "                        <security user-name=\"${env.POSTGRESQL_USER}\"" +
+                " password=\"${env.POSTGRESQL_PASSWORD}\"/>\n" +
+                "                    </datasource>\n" +
+                "                <drivers>");
+        Files.writeString(standaloneXml, xml, StandardCharsets.UTF_8);
+        log.info("Configured JDBC TX object store with non-JTA TxStoreDS for " + serverName);
     }
 
     private void configureJGroupsTcpPing(String serverName) throws IOException {
