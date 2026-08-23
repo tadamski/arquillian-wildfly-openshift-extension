@@ -1,0 +1,90 @@
+package org.wildfly.arquillian.openshift.cluster;
+
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertTrue;
+
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+
+import org.jboss.arquillian.container.test.api.OperateOnDeployment;
+import org.jboss.arquillian.junit.Arquillian;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.wildfly.arquillian.openshift.api.Constants;
+import org.wildfly.arquillian.openshift.incluster.failover.KubernetesHelper;
+import org.wildfly.arquillian.openshift.incluster.failover.bean.Incrementor;
+import org.wildfly.arquillian.openshift.incluster.failover.bean.Result;
+import org.wildfly.arquillian.openshift.profile.InClusterEjbAbstractTestCase;
+
+/**
+ * Tests service continuity during a rolling restart. Deletes pods one at a time
+ * and verifies that EJB calls continue to succeed throughout, simulating what
+ * happens during a rolling deployment or node maintenance.
+ */
+@RunWith(Arquillian.class)
+public class RollingRestartTestCase extends InClusterEjbAbstractTestCase {
+
+    private static final int COUNT = 20;
+    private static final String NS = Constants.OPENSHIFT_NAMESPACE;
+
+    @Test
+    @OperateOnDeployment("client")
+    public void testServiceContinuityDuringRollingRestart() throws Exception {
+        Incrementor bean = lookupIncrementor("StatelessIncrementorBean", false);
+
+        List<String> nodesBefore = new ArrayList<>();
+        for (int i = 0; i < COUNT; i++) {
+            Result<Integer> result = bean.increment();
+            nodesBefore.add(result.getNode());
+            Thread.sleep(10);
+        }
+        Set<String> uniqueBefore = new HashSet<>(nodesBefore);
+        System.out.println("Before rolling restart: " + uniqueBefore);
+        assertTrue("Expected 2 pods before restart", uniqueBefore.size() >= 2);
+
+        for (int pod = 0; pod < 2; pod++) {
+            String podName = "service-" + pod;
+            System.out.println("Rolling restart: deleting " + podName);
+            KubernetesHelper.deletePod(NS, podName);
+            KubernetesHelper.waitForPodTermination(NS, podName, 60_000);
+
+            List<String> nodesDuring = new ArrayList<>();
+            int retries = 0;
+            for (int i = 0; i < COUNT; i++) {
+                try {
+                    Result<Integer> result = bean.increment();
+                    assertNotNull("Call should succeed while " + podName + " restarts", result);
+                    nodesDuring.add(result.getNode());
+                } catch (Exception e) {
+                    retries++;
+                    System.out.println("Transient error during restart (retry " + retries + "): "
+                            + e.getMessage());
+                    i--;
+                    Thread.sleep(2000);
+                    if (retries > 10) {
+                        throw new RuntimeException("Too many retries during rolling restart", e);
+                    }
+                    continue;
+                }
+                Thread.sleep(50);
+            }
+            System.out.println("During " + podName + " restart: " + new HashSet<>(nodesDuring)
+                    + " (retries: " + retries + ")");
+
+            KubernetesHelper.waitForPodReady(NS, podName, 120_000);
+            Thread.sleep(5000);
+        }
+
+        List<String> nodesAfter = new ArrayList<>();
+        for (int i = 0; i < COUNT; i++) {
+            Result<Integer> result = bean.increment();
+            nodesAfter.add(result.getNode());
+            Thread.sleep(10);
+        }
+        Set<String> uniqueAfter = new HashSet<>(nodesAfter);
+        System.out.println("After rolling restart: " + uniqueAfter);
+        assertTrue("Expected 2 pods after rolling restart", uniqueAfter.size() >= 2);
+    }
+}
