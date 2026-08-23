@@ -122,6 +122,18 @@ public class KubernetesHelper {
         return end > start ? json.substring(start, end) : null;
     }
 
+    private static String extractJsonNumber(String json, String field) {
+        String marker = "\"" + field + "\":";
+        int start = json.indexOf(marker);
+        if (start < 0) return null;
+        start += marker.length();
+        int end = start;
+        while (end < json.length() && Character.isDigit(json.charAt(end))) {
+            end++;
+        }
+        return end > start ? json.substring(start, end) : null;
+    }
+
     public static void waitForPodReady(String namespace, String podName, long timeoutMs) throws Exception {
         log.info("Waiting for pod " + podName + " to become ready");
         long deadline = System.currentTimeMillis() + timeoutMs;
@@ -139,6 +151,92 @@ public class KubernetesHelper {
             Thread.sleep(2000);
         }
         throw new RuntimeException("Timed out waiting for pod " + podName + " to become ready");
+    }
+
+    public static void scaleStatefulSet(String namespace, String name, int replicas) throws Exception {
+        String scalePath = String.format("/apis/apps/v1/namespaces/%s/statefulsets/%s/scale", namespace, name);
+        log.info("Scaling StatefulSet " + name + " to " + replicas + " replicas");
+        HttpsURLConnection getConn = openConnection("GET", scalePath);
+        if (getConn.getResponseCode() != 200) {
+            throw new RuntimeException("Failed to get scale for " + name + ": HTTP " + getConn.getResponseCode());
+        }
+        String scaleBody = readResponseBody(getConn);
+        scaleBody = scaleBody.replaceFirst("\"replicas\":\\d+", "\"replicas\":" + replicas);
+        HttpsURLConnection putConn = openConnection("PUT", scalePath);
+        putConn.setRequestProperty("Content-Type", "application/json");
+        putConn.setDoOutput(true);
+        try (OutputStream os = putConn.getOutputStream()) {
+            os.write(scaleBody.getBytes(StandardCharsets.UTF_8));
+        }
+        int code = putConn.getResponseCode();
+        if (code >= 400) {
+            throw new RuntimeException("Failed to scale " + name + ": HTTP " + code + " " + readResponseBody(putConn));
+        }
+        log.info("Scale StatefulSet response: " + code);
+    }
+
+    public static void scaleWildFlyServer(String namespace, String name, int replicas) throws Exception {
+        String path = String.format("/apis/wildfly.org/v1alpha1/namespaces/%s/wildflyservers/%s", namespace, name);
+        log.info("Scaling WildFlyServer " + name + " to " + replicas + " replicas");
+        HttpsURLConnection getConn = openConnection("GET", path);
+        if (getConn.getResponseCode() != 200) {
+            throw new RuntimeException("Failed to get WildFlyServer " + name + ": HTTP " + getConn.getResponseCode());
+        }
+        String body = readResponseBody(getConn);
+        body = body.replaceFirst("\"replicas\":\\d+", "\"replicas\":" + replicas);
+        HttpsURLConnection putConn = openConnection("PUT", path);
+        putConn.setRequestProperty("Content-Type", "application/json");
+        putConn.setDoOutput(true);
+        try (OutputStream os = putConn.getOutputStream()) {
+            os.write(body.getBytes(StandardCharsets.UTF_8));
+        }
+        int code = putConn.getResponseCode();
+        if (code >= 400) {
+            throw new RuntimeException("Failed to scale WildFlyServer " + name + ": HTTP " + code + " " + readResponseBody(putConn));
+        }
+        log.info("Scale WildFlyServer response: " + code);
+    }
+
+    public static void waitForStatefulSetReady(String namespace, String name, int expectedReplicas, long timeoutMs) throws Exception {
+        log.info("Waiting for StatefulSet " + name + " to have " + expectedReplicas + " ready replicas");
+        long deadline = System.currentTimeMillis() + timeoutMs;
+        while (System.currentTimeMillis() < deadline) {
+            String path = String.format("/apis/apps/v1/namespaces/%s/statefulsets/%s", namespace, name);
+            HttpsURLConnection conn = openConnection("GET", path);
+            if (conn.getResponseCode() == 200) {
+                String body = readResponseBody(conn);
+                String readyStr = extractJsonNumber(body, "readyReplicas");
+                int ready = readyStr != null ? Integer.parseInt(readyStr) : 0;
+                if (ready >= expectedReplicas) {
+                    log.info("StatefulSet " + name + " has " + ready + " ready replicas");
+                    return;
+                }
+            }
+            Thread.sleep(3000);
+        }
+        throw new RuntimeException("Timed out waiting for StatefulSet " + name + " to reach " + expectedReplicas + " replicas");
+    }
+
+    public static void waitForStatefulSetScaledDown(String namespace, String name, int targetReplicas, long timeoutMs) throws Exception {
+        log.info("Waiting for StatefulSet " + name + " to scale down to " + targetReplicas);
+        long deadline = System.currentTimeMillis() + timeoutMs;
+        while (System.currentTimeMillis() < deadline) {
+            String path = String.format("/apis/apps/v1/namespaces/%s/statefulsets/%s", namespace, name);
+            HttpsURLConnection conn = openConnection("GET", path);
+            if (conn.getResponseCode() == 200) {
+                String body = readResponseBody(conn);
+                String currentStr = extractJsonNumber(body, "currentReplicas");
+                int current = currentStr != null ? Integer.parseInt(currentStr) : -1;
+                String readyStr = extractJsonNumber(body, "readyReplicas");
+                int ready = readyStr != null ? Integer.parseInt(readyStr) : 0;
+                if (current <= targetReplicas && ready <= targetReplicas) {
+                    log.info("StatefulSet " + name + " scaled down to " + current + " (ready: " + ready + ")");
+                    return;
+                }
+            }
+            Thread.sleep(3000);
+        }
+        throw new RuntimeException("Timed out waiting for StatefulSet " + name + " to scale down");
     }
 
     public static String getPodIp(String namespace, String podName) throws Exception {

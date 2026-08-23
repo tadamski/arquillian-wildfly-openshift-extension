@@ -188,7 +188,16 @@ public class WildFlyOpenShiftContainer implements DeployableContainer<WildFlyOpe
             java.nio.file.Files.copy(input,
                     new File("target/" + archive.getName()).toPath(),
                     StandardCopyOption.REPLACE_EXISTING);
-            if (provisioned) {
+            Path bakedArchive = Path.of(serverDescriptor.getServerName(),
+                    "standalone", "deployments", archive.getName());
+            boolean archiveChanged = !Files.exists(bakedArchive)
+                    || !computeContentHash(Path.of("target", archive.getName()))
+                            .equals(computeContentHash(bakedArchive));
+            if (archiveChanged) {
+                Files.copy(Path.of("target", archive.getName()), bakedArchive,
+                        StandardCopyOption.REPLACE_EXISTING);
+            }
+            if (provisioned || archiveChanged) {
                 installDockerImage(serverDescriptor.getServerName());
             }
             deployWildFlyServer(serverDescriptor);
@@ -224,6 +233,9 @@ public class WildFlyOpenShiftContainer implements DeployableContainer<WildFlyOpe
             configurePassivationCache(serverName);
             fixEjb3ModuleXml(serverName);
             fixHttpClientModule(serverName);
+            if (serverDescriptor.getPrincipal() != null && serverDescriptor.getPassword() != null) {
+                configureUsers(serverName, serverDescriptor.getPrincipal(), serverDescriptor.getPassword());
+            }
             if (serverDescriptor.getReplicas() > 1) {
                 configureJGroupsTcpPing(serverName);
             }
@@ -303,6 +315,48 @@ public class WildFlyOpenShiftContainer implements DeployableContainer<WildFlyOpe
         xml = xml.replace(oldJarName, newJarName);
         Files.writeString(moduleXml, xml, StandardCharsets.UTF_8);
         log.info("Replaced " + oldJarName + " with " + newJarName + " in " + serverName);
+    }
+
+    private void configureUsers(String serverName, String principal, String password) throws IOException {
+        Path configDir = Path.of(serverName, "standalone", "configuration");
+        String appHash = userHash(principal, "ApplicationRealm", password);
+        String mgmtHash = userHash(principal, "ManagementRealm", password);
+
+        Path appUsers = configDir.resolve("application-users.properties");
+        appendProperty(appUsers, principal, appHash);
+        Path appRoles = configDir.resolve("application-roles.properties");
+        appendProperty(appRoles, principal, "");
+        Path mgmtUsers = configDir.resolve("mgmt-users.properties");
+        appendProperty(mgmtUsers, principal, mgmtHash);
+        log.info("Configured application and management users in " + serverName);
+    }
+
+    private void appendProperty(Path file, String key, String value) throws IOException {
+        String line = key + "=" + value + "\n";
+        if (Files.exists(file)) {
+            String content = Files.readString(file, StandardCharsets.UTF_8);
+            if (content.contains(key + "=")) {
+                return;
+            }
+            Files.writeString(file, content + line, StandardCharsets.UTF_8);
+        } else {
+            Files.writeString(file, line, StandardCharsets.UTF_8);
+        }
+    }
+
+    private String userHash(String user, String realm, String password) {
+        java.security.MessageDigest md;
+        try {
+            md = java.security.MessageDigest.getInstance("MD5");
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new RuntimeException(e);
+        }
+        byte[] digest = md.digest((user + ":" + realm + ":" + password).getBytes(StandardCharsets.UTF_8));
+        StringBuilder sb = new StringBuilder();
+        for (byte b : digest) {
+            sb.append(String.format("%02x", b));
+        }
+        return sb.toString();
     }
 
     private void configureTransactionTimeout(String serverName) throws IOException {
@@ -731,11 +785,22 @@ public class WildFlyOpenShiftContainer implements DeployableContainer<WildFlyOpe
         String roleName = "test-pod-manager";
         Role role = new RoleBuilder()
                 .withNewMetadata().withName(roleName).withNamespace(OPENSHIFT_NAMESPACE).endMetadata()
-                .withRules(new PolicyRuleBuilder()
-                        .withApiGroups("")
-                        .withResources("pods")
-                        .withVerbs("get", "list", "delete")
-                        .build())
+                .withRules(
+                        new PolicyRuleBuilder()
+                                .withApiGroups("")
+                                .withResources("pods")
+                                .withVerbs("get", "list", "delete")
+                                .build(),
+                        new PolicyRuleBuilder()
+                                .withApiGroups("apps")
+                                .withResources("statefulsets", "statefulsets/scale")
+                                .withVerbs("get", "update", "patch")
+                                .build(),
+                        new PolicyRuleBuilder()
+                                .withApiGroups("wildfly.org")
+                                .withResources("wildflyservers")
+                                .withVerbs("get", "update", "patch")
+                                .build())
                 .build();
         client.rbac().roles().inNamespace(OPENSHIFT_NAMESPACE).createOrReplace(role);
 

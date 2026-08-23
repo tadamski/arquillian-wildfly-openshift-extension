@@ -1,0 +1,86 @@
+package org.wildfly.arquillian.openshift.cluster;
+
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertTrue;
+
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+
+import org.jboss.arquillian.container.test.api.OperateOnDeployment;
+import org.jboss.arquillian.junit.Arquillian;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.wildfly.arquillian.openshift.api.Constants;
+import org.wildfly.arquillian.openshift.incluster.failover.KubernetesHelper;
+import org.wildfly.arquillian.openshift.incluster.failover.bean.Incrementor;
+import org.wildfly.arquillian.openshift.incluster.failover.bean.Result;
+import org.wildfly.arquillian.openshift.profile.InClusterEjbAbstractTestCase;
+
+/**
+ * Tests Distributed Name Registry cleanup when all cluster nodes leave and rejoin.
+ * Scales the service StatefulSet from 2 to 0 (all nodes leave), then back to 2.
+ * Verifies that JNDI lookups work correctly after the cluster reforms and that
+ * stale DNR entries from the previous incarnation don't cause issues.
+ */
+@RunWith(Arquillian.class)
+public class DnrCleanupTestCase extends InClusterEjbAbstractTestCase {
+
+    private static final int COUNT = 20;
+
+    @Test
+    @OperateOnDeployment("client")
+    public void testLookupAfterFullClusterRestart() throws Exception {
+        Incrementor bean = lookupIncrementor("StatelessIncrementorBean", false);
+
+        List<String> nodesBefore = new ArrayList<>();
+        for (int i = 0; i < COUNT; i++) {
+            Result<Integer> result = bean.increment();
+            nodesBefore.add(result.getNode());
+            Thread.sleep(10);
+        }
+        Set<String> uniqueBefore = new HashSet<>(nodesBefore);
+        System.out.println("Nodes before scale-down: " + uniqueBefore);
+        assertTrue("Expected 2 pods before scale-down, got: " + uniqueBefore,
+                uniqueBefore.size() >= 2);
+
+        System.out.println("Scaling service to 0 replicas");
+        KubernetesHelper.scaleWildFlyServer(Constants.OPENSHIFT_NAMESPACE, "service", 0);
+        KubernetesHelper.waitForStatefulSetScaledDown(Constants.OPENSHIFT_NAMESPACE, "service", 0, 120_000);
+
+        Thread.sleep(5000);
+
+        System.out.println("Scaling service back to 2 replicas");
+        KubernetesHelper.scaleWildFlyServer(Constants.OPENSHIFT_NAMESPACE, "service", 2);
+        KubernetesHelper.waitForStatefulSetReady(Constants.OPENSHIFT_NAMESPACE, "service", 2, 180_000);
+
+        Incrementor beanAfter = null;
+        long lookupDeadline = System.currentTimeMillis() + 60_000;
+        while (System.currentTimeMillis() < lookupDeadline) {
+            try {
+                beanAfter = lookupIncrementor("StatelessIncrementorBean", false);
+                beanAfter.increment();
+                break;
+            } catch (Exception e) {
+                System.out.println("Waiting for deployment to become available: " + e.getMessage());
+                Thread.sleep(5000);
+            }
+        }
+        if (beanAfter == null) {
+            throw new RuntimeException("EJB lookup failed after cluster restart within 60s");
+        }
+
+        List<String> nodesAfter = new ArrayList<>();
+        for (int i = 0; i < COUNT; i++) {
+            Result<Integer> result = beanAfter.increment();
+            assertNotNull("Result should not be null after cluster restart", result);
+            nodesAfter.add(result.getNode());
+            Thread.sleep(10);
+        }
+        Set<String> uniqueAfter = new HashSet<>(nodesAfter);
+        System.out.println("Nodes after scale-up: " + uniqueAfter);
+        assertTrue("Expected 2 pods after cluster restart, got: " + uniqueAfter,
+                uniqueAfter.size() >= 2);
+    }
+}
