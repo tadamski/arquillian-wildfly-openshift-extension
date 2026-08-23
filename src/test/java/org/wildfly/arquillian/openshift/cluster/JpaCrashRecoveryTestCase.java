@@ -1,0 +1,165 @@
+package org.wildfly.arquillian.openshift.cluster;
+
+import static org.junit.Assert.assertTrue;
+
+import java.util.Hashtable;
+
+import javax.naming.Context;
+import javax.naming.InitialContext;
+
+import org.jboss.arquillian.container.test.api.Deployment;
+import org.jboss.arquillian.container.test.api.OperateOnDeployment;
+import org.jboss.arquillian.junit.Arquillian;
+import org.jboss.shrinkwrap.api.ShrinkWrap;
+import org.jboss.shrinkwrap.api.asset.StringAsset;
+import org.jboss.shrinkwrap.api.spec.JavaArchive;
+import org.jboss.shrinkwrap.api.spec.WebArchive;
+import org.junit.After;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.wildfly.arquillian.openshift.api.Constants;
+import org.wildfly.arquillian.openshift.api.WildFlyServerDescriptor;
+import org.wildfly.arquillian.openshift.incluster.failover.KubernetesHelper;
+import org.wildfly.arquillian.openshift.incluster.transaction.crash.CrashRemote;
+import org.wildfly.arquillian.openshift.incluster.transaction.crash.CrashServiceBean;
+import org.wildfly.arquillian.openshift.incluster.transaction.crash.CrashXAResource;
+import org.wildfly.arquillian.openshift.incluster.transaction.local.Foo;
+import org.wildfly.security.auth.client.AuthenticationConfiguration;
+import org.wildfly.security.auth.client.AuthenticationContext;
+import org.wildfly.security.auth.client.MatchRule;
+
+/**
+ * Tests JPA crash recovery using CrashXAResource to halt the JVM mid-2PC commit.
+ *
+ * Flow:
+ * 1. CrashServiceBean enlists CrashXAResource FIRST, then does JPA work
+ * 2. On commit, all resources prepare successfully
+ * 3. CrashXAResource.commit() calls Runtime.halt(1) — JVM dies before JPA resource commits
+ * 4. Pod restarts (StatefulSet), recovery manager reads TX log from JDBC store
+ * 5. Recovery manager commits the prepared JPA/PostgreSQL resource
+ * 6. JPA data appears in database — verifiable via JDBC query
+ */
+@RunWith(Arquillian.class)
+public class JpaCrashRecoveryTestCase {
+
+    private static final String NS = Constants.OPENSHIFT_NAMESPACE;
+    private static final String PRINCIPAL = "alice";
+    private static final String PASSWORD = "topsecret";
+    private static final String DEPLOYMENT = "crashrecovery";
+
+    @Deployment(name = "client")
+    public static WebArchive client() {
+        WebArchive war = ShrinkWrap.create(WebArchive.class, "client.war");
+        war.addClasses(JpaCrashRecoveryTestCase.class);
+        war.addClasses(CrashRemote.class);
+        war.addClasses(KubernetesHelper.class, Constants.class);
+        war.addAsManifestResource("wildfly-config.xml");
+        war.addAsManifestResource(new StringAsset(
+                "<jboss-deployment-structure xmlns=\"urn:jboss:deployment-structure:1.2\">" +
+                "<deployment><dependencies>" +
+                "<module name=\"org.jboss.ejb-client\"/>" +
+                "</dependencies></deployment>" +
+                "</jboss-deployment-structure>"), "jboss-deployment-structure.xml");
+        return war;
+    }
+
+    @Deployment(name = "crashrecovery")
+    public static WildFlyServerDescriptor crashrecovery() {
+        JavaArchive jar = ShrinkWrap.create(JavaArchive.class, DEPLOYMENT + ".jar");
+        jar.addClasses(CrashRemote.class, CrashServiceBean.class, CrashXAResource.class, Foo.class);
+        jar.addAsManifestResource("persistence.xml");
+        return new WildFlyServerDescriptor(jar)
+                .addLayers("postgresql-default-datasource")
+                .setReplicas(2)
+                .setPrincipal(PRINCIPAL)
+                .setPassword(PASSWORD)
+                .setJdbcTxStore(true)
+                .addSystemProperty("POSTGRESQL_USER", "postgres")
+                .addSystemProperty("POSTGRESQL_PASSWORD", "postgres")
+                .addSystemProperty("POSTGRESQL_DATABASE", "postgres")
+                .addSystemProperty("POSTGRESQL_HOST", "postgres." + NS + ".svc.cluster.local");
+    }
+
+    @After
+    public void cleanup() {
+        try {
+            KubernetesHelper.scaleWildFlyServer(NS, DEPLOYMENT, 2);
+            KubernetesHelper.waitForStatefulSetReady(NS, DEPLOYMENT, 2, 180_000);
+        } catch (Exception ignored) {}
+    }
+
+    @Test
+    @OperateOnDeployment("client")
+    public void testBaselineJpaCommit() throws Exception {
+        CrashRemote svc = lookupCrashRemote();
+
+        svc.persist("baseline");
+        int barCount = svc.getBarCount("baseline");
+        System.out.println("Baseline JPA commit: barCount=" + barCount);
+        assertTrue("Baseline barCount should be 1, got: " + barCount, barCount == 1);
+    }
+
+    @Test
+    @OperateOnDeployment("client")
+    public void testJpaCrashRecovery() throws Exception {
+        CrashRemote svc = lookupCrashRemote();
+
+        System.out.println("Calling persistAndCrash — pod will halt during 2PC commit");
+        boolean crashed = false;
+        try {
+            svc.persistAndCrash("crash-jpa");
+        } catch (Exception e) {
+            crashed = true;
+            System.out.println("Expected exception after halt: " + e.getClass().getSimpleName()
+                    + ": " + e.getMessage());
+        }
+        assertTrue("persistAndCrash should cause a communication failure", crashed);
+
+        System.out.println("Waiting for pod to restart after halt...");
+        Thread.sleep(5_000);
+        KubernetesHelper.waitForStatefulSetReady(NS, DEPLOYMENT, 2, 180_000);
+        Thread.sleep(10_000);
+
+        svc = lookupCrashRemote();
+        int barCount = -1;
+        for (int attempt = 0; attempt < 20; attempt++) {
+            try {
+                barCount = svc.getBarCount("crash-jpa");
+                if (barCount >= 0) {
+                    break;
+                }
+            } catch (Exception e) {
+                System.out.println("getBarCount retry " + attempt + ": " + e.getMessage());
+                Thread.sleep(10_000);
+                svc = lookupCrashRemote();
+            }
+            Thread.sleep(10_000);
+        }
+
+        System.out.println("After crash recovery, barCount for 'crash-jpa' = " + barCount);
+        assertTrue("JPA data should be recovered after 2PC crash, got barCount=" + barCount,
+                barCount == 1);
+    }
+
+    private CrashRemote lookupCrashRemote() throws Exception {
+        AuthenticationConfiguration authConfig = AuthenticationConfiguration.empty()
+                .useName(PRINCIPAL)
+                .usePassword(PASSWORD);
+        AuthenticationContext authContext = AuthenticationContext.empty()
+                .with(MatchRule.ALL, authConfig);
+
+        return authContext.runCallable(() -> {
+            Hashtable<String, String> table = new Hashtable<>();
+            table.put(Context.INITIAL_CONTEXT_FACTORY,
+                    "org.wildfly.naming.client.WildFlyInitialContextFactory");
+            table.put(Context.PROVIDER_URL, "http://" + DEPLOYMENT + "-haproxy." + NS
+                    + ".svc.cluster.local:8080/wildfly-services");
+            table.put(Context.SECURITY_PRINCIPAL, PRINCIPAL);
+            table.put(Context.SECURITY_CREDENTIALS, PASSWORD);
+
+            InitialContext ic = new InitialContext(table);
+            return (CrashRemote) ic.lookup("java:" + DEPLOYMENT + "/CrashServiceBean!"
+                    + CrashRemote.class.getName());
+        });
+    }
+}

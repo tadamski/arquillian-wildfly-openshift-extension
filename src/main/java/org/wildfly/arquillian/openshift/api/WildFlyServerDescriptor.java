@@ -83,6 +83,7 @@ public class WildFlyServerDescriptor implements Descriptor {
 
     private String calculateConfigHash() {
         StringBuilder sb = new StringBuilder();
+        sb.append(getDeploymentName());
         for (String l : layers) {
             sb.append(l);
         }
