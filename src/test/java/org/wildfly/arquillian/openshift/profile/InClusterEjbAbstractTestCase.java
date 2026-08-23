@@ -39,6 +39,12 @@ import org.wildfly.arquillian.openshift.cluster.bean.AppExceptionThrowerBean;
 import org.wildfly.arquillian.openshift.cluster.bean.AppExceptionThrowerRemote;
 import org.wildfly.arquillian.openshift.cluster.bean.NeverTxBean;
 import org.wildfly.arquillian.openshift.cluster.bean.NeverTxBeanRemote;
+import org.wildfly.arquillian.openshift.cluster.bean.SecuredBean;
+import org.wildfly.arquillian.openshift.cluster.bean.SecuredBeanRemote;
+import org.wildfly.arquillian.openshift.cluster.bean.SessionSyncBean;
+import org.wildfly.arquillian.openshift.cluster.bean.SessionSyncBeanRemote;
+import org.wildfly.arquillian.openshift.cluster.bean.SingletonCounterBean;
+import org.wildfly.arquillian.openshift.cluster.bean.SingletonCounterRemote;
 import org.wildfly.arquillian.openshift.cluster.bean.RequiresNewCounterBean;
 import org.wildfly.arquillian.openshift.cluster.bean.RequiresNewCounterRemote;
 import org.wildfly.arquillian.openshift.cluster.bean.RollbackAppException;
@@ -93,6 +99,9 @@ public abstract class InClusterEjbAbstractTestCase {
         war.addClasses(RollbackMarkerRemote.class);
         war.addClasses(AppExceptionThrowerRemote.class, RollbackAppException.class);
         war.addClasses(NeverTxBeanRemote.class);
+        war.addClasses(SecuredBeanRemote.class);
+        war.addClasses(SingletonCounterRemote.class);
+        war.addClasses(SessionSyncBeanRemote.class);
         war.addClasses(AsyncEchoRemote.class, ForwardingRemote.class, BackendEchoRemote.class);
         war.addClasses(PassivationRemote.class);
         war.addClasses(SyncCounter.class);
@@ -120,6 +129,9 @@ public abstract class InClusterEjbAbstractTestCase {
         jar.addClasses(RollbackMarkerRemote.class, RollbackMarkerBean.class);
         jar.addClasses(AppExceptionThrowerRemote.class, AppExceptionThrowerBean.class, RollbackAppException.class);
         jar.addClasses(NeverTxBeanRemote.class, NeverTxBean.class);
+        jar.addClasses(SecuredBeanRemote.class, SecuredBean.class);
+        jar.addClasses(SingletonCounterRemote.class, SingletonCounterBean.class);
+        jar.addClasses(SessionSyncBeanRemote.class, SessionSyncBean.class);
         jar.addClasses(BmtRemote.class, BmtBean.class);
         jar.addClasses(TimeoutStatefulRemote.class, TimeoutStatefulBean.class);
         jar.addClasses(RemovableRemote.class, RemovableBean.class);
@@ -278,5 +290,23 @@ public abstract class InClusterEjbAbstractTestCase {
         InitialContext ic = createInitialContext("service");
         return (NeverTxBeanRemote) ic.lookup("java:service/NeverTxBean!"
                 + NeverTxBeanRemote.class.getName());
+    }
+
+    protected SecuredBeanRemote lookupSecuredBean() throws Exception {
+        InitialContext ic = createInitialContext("service");
+        return (SecuredBeanRemote) ic.lookup("java:service/SecuredBean!"
+                + SecuredBeanRemote.class.getName());
+    }
+
+    protected SingletonCounterRemote lookupSingletonCounter() throws Exception {
+        InitialContext ic = createInitialContext("service");
+        return (SingletonCounterRemote) ic.lookup("java:service/SingletonCounterBean!"
+                + SingletonCounterRemote.class.getName());
+    }
+
+    protected SessionSyncBeanRemote lookupSessionSyncBean() throws Exception {
+        InitialContext ic = createInitialContext("service");
+        return (SessionSyncBeanRemote) ic.lookup("java:service/SessionSyncBean!"
+                + SessionSyncBeanRemote.class.getName() + "?stateful=true");
     }
 }
