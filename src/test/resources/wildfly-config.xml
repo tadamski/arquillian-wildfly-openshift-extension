@@ -1,6 +1,15 @@
 <configuration>
     <authentication-client xmlns="urn:elytron:1.0">
         <authentication-rules>
+            <!-- Match the abstract-type "jta" used by wildfly-http-transaction-client
+                 when resolving auth for beforeCompletion/prepare/commit callbacks.
+                 HttpRemoteTransactionPeer.getAuthenticationConfiguration() calls
+                 CLIENT.getAuthenticationConfiguration(uri, ctx, -1, "jta", "jboss")
+                 which requires a rule matching that abstract type. -->
+            <rule use-configuration="jta">
+                <match-abstract-type name="jta" authority="jboss"/>
+            </rule>
+            <!-- Also match all plain HTTP connections (EJB invocations, JNDI lookups). -->
             <rule use-configuration="jta">
                 <match-protocol name="http"/>
             </rule>

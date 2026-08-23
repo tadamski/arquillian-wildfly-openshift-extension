@@ -2,6 +2,9 @@
     <authentication-client xmlns="urn:elytron:1.0">
         <authentication-rules>
             <rule use-configuration="jta">
+                <match-abstract-type name="jta" authority="jboss"/>
+            </rule>
+            <rule use-configuration="jta">
                 <match-protocol name="http"/>
             </rule>
         </authentication-rules>
