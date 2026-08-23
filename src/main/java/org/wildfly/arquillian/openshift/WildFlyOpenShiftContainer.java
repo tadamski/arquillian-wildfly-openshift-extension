@@ -371,8 +371,14 @@ public class WildFlyOpenShiftContainer implements DeployableContainer<WildFlyOpe
         xml = xml.replace(
                 "<coordinator-environment ",
                 "<coordinator-environment default-timeout=\"60\" ");
+        xml = xml.replace(
+                "${jboss.tx.node.id:1}",
+                "${env.HOSTNAME:1}");
+        xml = xml.replace(
+                "transactions-recovery-graceful-shutdown=\"ignore\"",
+                "recovery-listener=\"true\"");
         Files.writeString(standaloneXml, xml, StandardCharsets.UTF_8);
-        log.info("Configured transaction timeout to 60s for " + serverName);
+        log.info("Configured transaction timeout, unique node-identifier, and recovery listener for " + serverName);
     }
 
     private void configureJGroupsTcpPing(String serverName) throws IOException {

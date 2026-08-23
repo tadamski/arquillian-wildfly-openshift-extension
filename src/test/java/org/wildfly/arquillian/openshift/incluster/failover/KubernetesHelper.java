@@ -308,6 +308,60 @@ public class KubernetesHelper {
         }
     }
 
+    public static String managementQuery(String podIp, String jsonBody, String username, String password) throws Exception {
+        String mgmtUrl = "http://" + podIp + ":9990/management";
+
+        HttpURLConnection initial = (HttpURLConnection) new URL(mgmtUrl).openConnection();
+        initial.setRequestMethod("POST");
+        initial.setRequestProperty("Content-Type", "application/json");
+        initial.setDoOutput(true);
+        try (OutputStream os = initial.getOutputStream()) {
+            os.write(jsonBody.getBytes(StandardCharsets.UTF_8));
+        }
+        int code = initial.getResponseCode();
+        if (code != 401) {
+            return readPlainResponseBody(initial);
+        }
+
+        String wwwAuth = initial.getHeaderField("WWW-Authenticate");
+        if (wwwAuth == null || !wwwAuth.startsWith("Digest")) {
+            throw new RuntimeException("Expected Digest auth challenge, got: " + wwwAuth);
+        }
+
+        String realm = extractAuthParam(wwwAuth, "realm");
+        String nonce = extractAuthParam(wwwAuth, "nonce");
+        String opaque = extractAuthParam(wwwAuth, "opaque");
+
+        String ha1 = md5Hex(username + ":" + realm + ":" + password);
+        String ha2 = md5Hex("POST:/management");
+        String nc = "00000001";
+        String cnonce = Long.toHexString(System.nanoTime());
+        String response = md5Hex(ha1 + ":" + nonce + ":" + nc + ":" + cnonce + ":auth:" + ha2);
+
+        String authHeader = String.format(
+                "Digest username=\"%s\", realm=\"%s\", nonce=\"%s\", uri=\"/management\", " +
+                "qop=auth, nc=%s, cnonce=\"%s\", response=\"%s\"",
+                username, realm, nonce, nc, cnonce, response);
+        if (opaque != null) {
+            authHeader += ", opaque=\"" + opaque + "\"";
+        }
+
+        HttpURLConnection authed = (HttpURLConnection) new URL(mgmtUrl).openConnection();
+        authed.setRequestMethod("POST");
+        authed.setRequestProperty("Content-Type", "application/json");
+        authed.setRequestProperty("Authorization", authHeader);
+        authed.setDoOutput(true);
+        try (OutputStream os = authed.getOutputStream()) {
+            os.write(jsonBody.getBytes(StandardCharsets.UTF_8));
+        }
+        int authCode = authed.getResponseCode();
+        if (authCode >= 400) {
+            String errBody = readPlainResponseBody(authed);
+            throw new RuntimeException("Management query failed: HTTP " + authCode + " " + errBody);
+        }
+        return readPlainResponseBody(authed);
+    }
+
     private static String extractAuthParam(String header, String param) {
         String marker = param + "=\"";
         int start = header.indexOf(marker);
