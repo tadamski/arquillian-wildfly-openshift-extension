@@ -144,3 +144,22 @@ The outside-cluster suite should test what is *distinct* about the Route path:
 Tests for TX coordinator behaviour (`AppExceptionRollbackTestCase` TX-doom assertions,
 `BeanManagedTransactionTestCase`, `RequiresNewTransactionTestCase`,
 `CrossServiceTransactionTestCase`, etc.) belong exclusively in the in-cluster suite.
+
+## Secondary Effect: SFSB Infinispan Lock Contention
+
+`SessionSynchronization` tests fail with a second symptom beyond WFTXN0031.  Because
+`UT_BEGIN` creates a server-side TX that holds the Infinispan SFSB lock for the
+duration of the TX, and `UT_COMMIT` ends the TX without releasing locks cleanly across
+nodes, a second EJB call that routes to the other pod tries to acquire the same
+Infinispan lock and times out after 15 seconds:
+
+```
+ISPN000299: Unable to acquire lock after 15 seconds for key
+InfinispanBeanMetaDataKey(UUIDSessionID [...]).
+Lock is held by GlobalTransaction{addr=service-1} but requestor is service-0.
+```
+
+This is a downstream consequence of the broken TX lifecycle, not a separate Route
+affinity problem.  `OutsideClusterSessionSynchronizationTestCase` was removed: there is
+nothing testable about `SessionSynchronization` callbacks (which require 2PC) in an
+outside-cluster context.
