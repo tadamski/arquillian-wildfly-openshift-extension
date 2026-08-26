@@ -1,0 +1,45 @@
+package org.wildfly.arquillian.openshift.ejb.outsidecluster;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotNull;
+
+import org.jboss.arquillian.junit.Arquillian;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.wildfly.arquillian.openshift.incluster.failover.bean.Incrementor;
+import org.wildfly.arquillian.openshift.incluster.failover.bean.Result;
+import org.wildfly.arquillian.openshift.profile.OutsideClusterEjbAbstractTestCase;
+
+/**
+ * Outside-cluster: confirms basic SLSB reachability through the OpenShift Route.
+ *
+ * <p>This is the simplest possible outside-cluster smoke test: JNDI lookup
+ * resolves, the bean is invocable, and a non-null result with a positive value
+ * is returned.  It does not assert pod distribution — that is an in-cluster concern.</p>
+ */
+@RunWith(Arquillian.class)
+public class StatelessInvocationTestCase extends OutsideClusterEjbAbstractTestCase {
+
+    @Test
+    public void testStatelessInvocationViaRoute() throws Exception {
+        Incrementor bean = lookupIncrementor("StatelessIncrementorBean", false);
+
+        Result<Integer> result = bean.increment();
+
+        assertNotNull("Result should not be null", result);
+        assertNotNull("Value should not be null", result.getValue());
+        assertEquals("First increment must return 1 (or any positive value)",
+                true, result.getValue() >= 1);
+    }
+
+    @Test
+    public void testMultipleStatelessInvocations() throws Exception {
+        Incrementor bean = lookupIncrementor("StatelessIncrementorBean", false);
+
+        for (int i = 0; i < 5; i++) {
+            Result<Integer> result = bean.increment();
+            assertNotNull("Call " + i + " must return a non-null result", result);
+            assertNotNull("Call " + i + " value must not be null", result.getValue());
+        }
+    }
+}

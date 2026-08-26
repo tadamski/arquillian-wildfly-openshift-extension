@@ -1,0 +1,37 @@
+<configuration>
+    <!--
+      Elytron authentication configuration for outside-cluster EJB-over-HTTP tests.
+
+      The wildfly-http-transaction-client needs to authenticate when it drives
+      2PC callbacks (beforeCompletion / prepare / commit) back through the route.
+      The "jta" abstract-type rule matches those callbacks; the "http" rule covers
+      regular EJB invocations and JNDI lookups.
+
+      The route host is taken from the system property
+      "wildfly.test.route.host" (default: service-route-wildfly-testsuite.apps-crc.testing).
+      WildFly Elytron client supports ${property:default} substitution in URLs.
+    -->
+    <authentication-client xmlns="urn:elytron:1.0">
+        <authentication-rules>
+            <rule use-configuration="ejb-route">
+                <match-abstract-type name="jta" authority="jboss"/>
+            </rule>
+            <rule use-configuration="ejb-route">
+                <match-protocol name="http"/>
+            </rule>
+        </authentication-rules>
+        <authentication-configurations>
+            <configuration name="ejb-route">
+                <sasl-mechanism-selector selector="DIGEST-MD5"/>
+                <providers>
+                    <use-service-loader/>
+                </providers>
+                <set-user-name name="alice"/>
+                <credentials>
+                    <clear-password password="topsecret"/>
+                </credentials>
+                <set-mechanism-realm name="ApplicationRealm"/>
+            </configuration>
+        </authentication-configurations>
+    </authentication-client>
+</configuration>

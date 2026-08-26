@@ -193,4 +193,82 @@
             </plugin>
         </plugins>
     </build>
+
+    <profiles>
+        <!--
+          in-cluster profile (default)
+          ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+          Runs the full in-cluster test suite: cluster/, incluster/, external/, profile/.
+          Tests in remote/ejb/ are excluded — they require an outside-cluster JVM and
+          a reachable OpenShift Route, not the in-cluster test-executor sidecar.
+
+          Activate explicitly:  mvn test -P in-cluster
+          This is also the default when no profile is specified.
+        -->
+        <profile>
+            <id>in-cluster</id>
+            <activation>
+                <activeByDefault>true</activeByDefault>
+            </activation>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-surefire-plugin</artifactId>
+                        <configuration>
+                            <excludes>
+                                <!-- Outside-cluster tests live here; skip them in-cluster -->
+                                <exclude>**/ejb/outsidecluster/**TestCase.java</exclude>
+                            </excludes>
+                            <systemPropertyVariables>
+                                <!-- wildfly-config.xml on the classpath configures the in-cluster
+                                     Elytron client (DIGEST-MD5 to the HAProxy service DNS). -->
+                                <wildfly.client.config>${project.build.testOutputDirectory}/wildfly-config.xml</wildfly.client.config>
+                            </systemPropertyVariables>
+                        </configuration>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+
+        <!--
+          outside-cluster profile:
+          Runs only the tests in remote/ (remote/ejb/ and remote/OutsideClusterInvocationTestCase).
+          The test JVM is outside the OpenShift cluster; it reaches the service through
+          an OpenShift Route.
+
+          Required system property:
+            wildfly.test.route.host  Route hostname for the service deployment.
+                                     Default: service-route-wildfly-testsuite.apps-crc.testing
+                                     Override: -Dwildfly.test.route.host=service-route-my-ns.apps.my-cluster.com
+
+          Activate:  mvn test -P outside-cluster
+                     mvn test -P outside-cluster -Dwildfly.test.route.host=HOST
+        -->
+        <profile>
+            <id>outside-cluster</id>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-surefire-plugin</artifactId>
+                        <configuration>
+                            <includes>
+                                <!-- Only outside-cluster tests -->
+                                <include>**/ejb/outsidecluster/**TestCase.java</include>
+                            </includes>
+                            <systemPropertyVariables>
+                                <!-- Point Elytron client at the remote config so that
+                                     wildfly-http-transaction-client can authenticate
+                                     2PC callbacks through the route. -->
+                                <wildfly.client.config>${project.build.testOutputDirectory}/wildfly-config-remote.xml</wildfly.client.config>
+                                <!-- Route host — passed through to OutsideClusterEjbAbstractTestCase -->
+                                <wildfly.test.route.host>${wildfly.test.route.host}</wildfly.test.route.host>
+                            </systemPropertyVariables>
+                        </configuration>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+    </profiles>
 </project>

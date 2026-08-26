@@ -1,0 +1,44 @@
+package org.wildfly.arquillian.openshift.ejb.outsidecluster;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.fail;
+
+import jakarta.ejb.NoSuchEJBException;
+
+import org.jboss.arquillian.junit.Arquillian;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.wildfly.arquillian.openshift.cluster.bean.TimeoutStatefulRemote;
+import org.wildfly.arquillian.openshift.incluster.failover.bean.Result;
+import org.wildfly.arquillian.openshift.profile.OutsideClusterEjbAbstractTestCase;
+
+/**
+ * Outside-cluster: tests {@code @StatefulTimeout} through the OpenShift Route.
+ * Invokes the bean twice, sleeps 10 s to exceed the timeout, then expects
+ * {@link NoSuchEJBException} — the container removed the timed-out instance.
+ */
+@RunWith(Arquillian.class)
+public class StatefulTimeoutTestCase extends OutsideClusterEjbAbstractTestCase {
+
+    @Test
+    public void testStatefulTimeoutRemovesBean() throws Exception {
+        TimeoutStatefulRemote bean = lookupTimeoutStatefulBean();
+
+        Result<Integer> r1 = bean.invoke();
+        assertNotNull(r1);
+        assertEquals(Integer.valueOf(1), r1.getValue());
+
+        Result<Integer> r2 = bean.invoke();
+        assertNotNull(r2);
+        assertEquals(Integer.valueOf(2), r2.getValue());
+
+        Thread.sleep(10_000);
+
+        try {
+            bean.invoke();
+            fail("Expected NoSuchEJBException after stateful timeout");
+        } catch (NoSuchEJBException expected) {
+        }
+    }
+}
