@@ -20,6 +20,7 @@
         <version.wildfly.datasources.pack>11.1.0.Final-SNAPSHOT</version.wildfly.datasources.pack>
         <version.wildfly.http.client>2.2.0.Final-SNAPSHOT</version.wildfly.http.client>
         <version.wildfly.naming.client>2.0.1.Final</version.wildfly.naming.client>
+        <version.wildfly.transaction.client>3.0.6.Final-SNAPSHOT</version.wildfly.transaction.client>
         <version.wildfly.plugin.tools>1.2.2.Final</version.wildfly.plugin.tools>
         <version.jboss.arquillian>1.10.0.Final</version.jboss.arquillian>
         <version.jboss.galleon>6.0.6.Final</version.jboss.galleon>
@@ -72,6 +73,12 @@
             <groupId>org.wildfly</groupId>
             <artifactId>wildfly-naming-client</artifactId>
             <version>${version.wildfly.naming.client}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.wildfly.transaction</groupId>
+            <artifactId>wildfly-transaction-client</artifactId>
+            <version>${version.wildfly.transaction.client}</version>
             <scope>test</scope>
         </dependency>
         <dependency>
@@ -247,6 +254,10 @@
         -->
         <profile>
             <id>outside-cluster</id>
+            <properties>
+                <!-- Default route host for CRC; override with -Dwildfly.test.route.host=HOST -->
+                <wildfly.test.route.host>service-route-wildfly-testsuite.apps-crc.testing</wildfly.test.route.host>
+            </properties>
             <build>
                 <plugins>
                     <plugin>

@@ -67,6 +67,7 @@ import org.wildfly.arquillian.openshift.incluster.stateful.StatefulRemote;
 import org.wildfly.security.auth.client.AuthenticationConfiguration;
 import org.wildfly.security.auth.client.AuthenticationContext;
 import org.wildfly.security.auth.client.MatchRule;
+import org.wildfly.transaction.client.RemoteTransactionContext;
 
 /**
  * Base profile for <em>outside-cluster</em> EJB-over-HTTP tests.
@@ -173,13 +174,13 @@ public abstract class OutsideClusterEjbAbstractTestCase {
     }
 
     /**
-     * Obtains a remote {@link UserTransaction} through the service route.
-     * The wildfly-http-transaction-client resolves the coordinator endpoint
-     * from the same provider URL used for JNDI.
+     * Returns a {@link UserTransaction} backed by the wildfly-transaction-client.
+     * {@code java:jboss/UserTransaction} is a server-local binding and is not
+     * exported over the HTTP naming protocol; {@link RemoteTransactionContext}
+     * is the correct mechanism for outside-cluster clients.
      */
     protected UserTransaction lookupUserTransaction() throws Exception {
-        return (UserTransaction) createInitialContext().lookup(
-                "java:jboss/UserTransaction");
+        return RemoteTransactionContext.getInstance().getUserTransaction();
     }
 
     /** Rolls back any active transaction, ignoring errors. */
