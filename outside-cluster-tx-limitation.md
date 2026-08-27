@@ -141,9 +141,15 @@ The outside-cluster suite should test what is *distinct* about the Route path:
 - Security / authentication through the Route (DIGEST-MD5 handshake with the gateway).
 - Failover / load-balancing behaviour as seen from outside the cluster.
 
-Tests for TX coordinator behaviour (`AppExceptionRollbackTestCase` TX-doom assertions,
-`BeanManagedTransactionTestCase`, `RequiresNewTransactionTestCase`,
-`CrossServiceTransactionTestCase`, etc.) belong exclusively in the in-cluster suite.
+Tests for TX coordinator behaviour belong exclusively in the in-cluster suite:
+
+| Outside-cluster test | Removed / trimmed | Reason |
+|---|---|---|
+| `AppExceptionRollbackTestCase` | TX-doom assertions removed | requires client TX |
+| `RequiresNewTransactionTestCase` | outer-TX tests removed | outer TX propagation requires client TX; REQUIRES_NEW isolation is server-side behaviour, not Route-specific |
+| `OutsideClusterSessionSynchronizationTestCase` | rewritten with NOT_SUPPORTED snapshot | see workaround section above |
+| `BeanManagedTransactionTestCase` | investigate separately | |
+| `CrossServiceTransactionTestCase` | in-cluster only | 2PC across two services requires client TM |
 
 ## Secondary Effect: SFSB Infinispan Lock Contention
 
