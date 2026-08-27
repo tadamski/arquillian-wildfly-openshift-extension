@@ -76,4 +76,33 @@ public class OutsideClusterSessionSynchronizationTestCase extends OutsideCluster
         assertEquals("afterCompletion() must report STATUS_ROLLEDBACK",
                 Status.STATUS_ROLLEDBACK, snap[2]);
     }
+
+    /**
+     * Callbacks reset correctly between TX cycles: commit followed by rollback
+     * produces independent, correctly-initialised callback sequences (EJB §4.3.6).
+     */
+    @Test
+    public void testCallbacksResetBetweenTransactions() throws Exception {
+        SessionSyncBeanRemote bean = lookupSessionSyncBean();
+
+        // TX1 — commit path
+        bean.reset();
+        bean.doWork();
+        int[] snap1 = bean.getCallbackSnapshot().getValue();
+        assertTrue("TX1: afterBegin() must fire", snap1[0] == 1);
+        assertTrue("TX1: beforeCompletion() must fire on commit", snap1[1] == 1);
+        assertEquals("TX1: afterCompletion() must report STATUS_COMMITTED",
+                Status.STATUS_COMMITTED, snap1[2]);
+
+        // TX2 — rollback path; callbacks must reset from the previous cycle
+        bean.reset();
+        try {
+            bean.doWorkAndRollback();
+        } catch (Exception ignored) {}
+        int[] snap2 = bean.getCallbackSnapshot().getValue();
+        assertTrue("TX2: afterBegin() must fire", snap2[0] == 1);
+        assertFalse("TX2: beforeCompletion() must NOT fire on rollback", snap2[1] == 1);
+        assertEquals("TX2: afterCompletion() must report STATUS_ROLLEDBACK",
+                Status.STATUS_ROLLEDBACK, snap2[2]);
+    }
 }
