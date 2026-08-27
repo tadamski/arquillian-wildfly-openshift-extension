@@ -1,6 +1,8 @@
 package org.wildfly.arquillian.openshift.cluster.bean;
 
+import jakarta.annotation.Resource;
 import jakarta.annotation.security.PermitAll;
+import jakarta.ejb.EJBContext;
 import jakarta.ejb.Remote;
 import jakarta.ejb.SessionSynchronization;
 import jakarta.ejb.Stateful;
@@ -25,6 +27,9 @@ import org.wildfly.arquillian.openshift.incluster.failover.bean.Result;
 @TransactionAttribute(TransactionAttributeType.REQUIRED)
 @PermitAll
 public class SessionSyncBean implements SessionSyncBeanRemote, SessionSynchronization {
+
+    @Resource
+    private EJBContext ctx;
 
     private boolean afterBeginCalled = false;
     private boolean beforeCompletionCalled = false;
@@ -71,6 +76,22 @@ public class SessionSyncBean implements SessionSyncBeanRemote, SessionSynchroniz
     @Override
     public Result<Integer> getAfterCompletionStatus() {
         return new Result<>(afterCompletionStatus);
+    }
+
+    @Override
+    @TransactionAttribute(TransactionAttributeType.NOT_SUPPORTED)
+    public Result<int[]> getCallbackSnapshot() {
+        return new Result<>(new int[]{
+            afterBeginCalled ? 1 : 0,
+            beforeCompletionCalled ? 1 : 0,
+            afterCompletionStatus
+        });
+    }
+
+    @Override
+    public Result<String> doWorkAndRollback() {
+        ctx.setRollbackOnly();
+        return new Result<>("rollback-only set");
     }
 
     @Override

@@ -28,6 +28,20 @@ public interface SessionSyncBeanRemote {
      */
     Result<Integer> getAfterCompletionStatus();
 
+    /**
+     * Reads all three callback flags in a single NOT_SUPPORTED call so no new
+     * TX is started and afterBegin() does not reset the recorded state.
+     * Returns [afterBeginCalled, beforeCompletionCalled, afterCompletionStatus].
+     */
+    Result<int[]> getCallbackSnapshot();
+
+    /**
+     * Does work inside a REQUIRED TX and then marks the TX rollback-only.
+     * afterBegin fires, beforeCompletion does NOT fire (EJB §4.3.6),
+     * afterCompletion fires with STATUS_ROLLEDBACK.
+     */
+    Result<String> doWorkAndRollback();
+
     /** Resets all recorded callback state. */
     Result<String> reset();
 }

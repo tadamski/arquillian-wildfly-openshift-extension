@@ -1,0 +1,79 @@
+package org.wildfly.arquillian.openshift.ejb.outsidecluster;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
+
+import jakarta.transaction.Status;
+
+import org.jboss.arquillian.junit.Arquillian;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.wildfly.arquillian.openshift.cluster.bean.SessionSyncBeanRemote;
+import org.wildfly.arquillian.openshift.profile.OutsideClusterEjbAbstractTestCase;
+
+/**
+ * Outside-cluster: verifies SessionSynchronization callbacks fire correctly for
+ * a CMT SFSB accessed through the OpenShift Route (EJB §4.3.6).
+ *
+ * <p>Outside-cluster clients have no embedded TM and cannot drive 2PC as a TX
+ * coordinator (see outside-cluster-tx-limitation.md).  Instead of wrapping calls
+ * in a client-managed UserTransaction, each EJB call carries its own server-side
+ * CMT REQUIRED transaction.  The complete callback sequence
+ * (afterBegin → beforeCompletion → afterCompletion) fires within that single
+ * server-side TX.</p>
+ *
+ * <p>State is read back through {@code getCallbackSnapshot()}, which is annotated
+ * {@code @TransactionAttribute(NOT_SUPPORTED)}: it reads the recorded flags without
+ * opening a new TX, so afterBegin() does not reset the state before the test can
+ * inspect it.</p>
+ */
+@RunWith(Arquillian.class)
+public class OutsideClusterSessionSynchronizationTestCase extends OutsideClusterEjbAbstractTestCase {
+
+    /**
+     * Commit path: the three callbacks must fire in order for a CMT TX that commits.
+     * beforeCompletion() IS called before commit (EJB §4.3.6).
+     * afterCompletion() is called with STATUS_COMMITTED.
+     */
+    @Test
+    public void testSessionSyncCallbacksOnCommitThroughRoute() throws Exception {
+        SessionSyncBeanRemote bean = lookupSessionSyncBean();
+        bean.reset();
+
+        // REQUIRED CMT: container begins TX → afterBegin fires → doWork runs →
+        // beforeCompletion fires → TX committed → afterCompletion(committed) fires.
+        bean.doWork();
+
+        // NOT_SUPPORTED: reads snapshot without starting a new TX.
+        int[] snap = bean.getCallbackSnapshot().getValue();
+        assertTrue("afterBegin() must fire", snap[0] == 1);
+        assertTrue("beforeCompletion() must fire before commit", snap[1] == 1);
+        assertEquals("afterCompletion() must report STATUS_COMMITTED",
+                Status.STATUS_COMMITTED, snap[2]);
+    }
+
+    /**
+     * Rollback path: afterBegin fires, beforeCompletion does NOT fire (EJB §4.3.6),
+     * afterCompletion is called with STATUS_ROLLEDBACK.
+     */
+    @Test
+    public void testSessionSyncCallbacksOnRollbackThroughRoute() throws Exception {
+        SessionSyncBeanRemote bean = lookupSessionSyncBean();
+        bean.reset();
+
+        // REQUIRED CMT: container begins TX → afterBegin fires → setRollbackOnly →
+        // TX rolled back → afterCompletion(false) fires. beforeCompletion NOT called.
+        try {
+            bean.doWorkAndRollback();
+        } catch (Exception ignored) {
+            // EJBTransactionRolledbackException is expected when TX is rolled back
+        }
+
+        int[] snap = bean.getCallbackSnapshot().getValue();
+        assertTrue("afterBegin() must fire", snap[0] == 1);
+        assertFalse("beforeCompletion() must NOT fire on rollback (EJB §4.3.6)", snap[1] == 1);
+        assertEquals("afterCompletion() must report STATUS_ROLLEDBACK",
+                Status.STATUS_ROLLEDBACK, snap[2]);
+    }
+}

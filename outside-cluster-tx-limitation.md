@@ -147,11 +147,8 @@ Tests for TX coordinator behaviour (`AppExceptionRollbackTestCase` TX-doom asser
 
 ## Secondary Effect: SFSB Infinispan Lock Contention
 
-`SessionSynchronization` tests fail with a second symptom beyond WFTXN0031.  Because
-`UT_BEGIN` creates a server-side TX that holds the Infinispan SFSB lock for the
-duration of the TX, and `UT_COMMIT` ends the TX without releasing locks cleanly across
-nodes, a second EJB call that routes to the other pod tries to acquire the same
-Infinispan lock and times out after 15 seconds:
+When a broken `UT_BEGIN` TX holds an Infinispan SFSB lock and a subsequent EJB call
+routes to the other pod, that pod tries to acquire the same lock and times out:
 
 ```
 ISPN000299: Unable to acquire lock after 15 seconds for key
@@ -159,7 +156,32 @@ InfinispanBeanMetaDataKey(UUIDSessionID [...]).
 Lock is held by GlobalTransaction{addr=service-1} but requestor is service-0.
 ```
 
-This is a downstream consequence of the broken TX lifecycle, not a separate Route
-affinity problem.  `OutsideClusterSessionSynchronizationTestCase` was removed: there is
-nothing testable about `SessionSynchronization` callbacks (which require 2PC) in an
-outside-cluster context.
+This is a downstream consequence of the broken TX lifecycle, not a standalone Route
+affinity bug.
+
+## Workaround: NOT_SUPPORTED Snapshot Pattern for SessionSync Tests
+
+`SessionSynchronization` callbacks (afterBegin / beforeCompletion / afterCompletion) CAN
+be tested outside-cluster without a client TX coordinator, using a two-trick approach:
+
+**Trick 1 — let the CMT TX own the full lifecycle.**
+A `@TransactionAttribute(REQUIRED)` EJB call with no active client TX causes the
+container to begin and commit a server-side TX around the call.  The full callback
+sequence fires within that single call:
+`afterBegin → business work → beforeCompletion → TX committed → afterCompletion`.
+
+**Trick 2 — read state through a NOT_SUPPORTED getter.**
+The ordinary `wasAfterBeginCalled()` / `wasBeforeCompletionCalled()` getters are also
+`REQUIRED`, so calling them starts a *new* server-side TX that immediately fires
+`afterBegin()`, resetting the recorded flags before the test can read them.
+
+Adding a `@TransactionAttribute(NOT_SUPPORTED)` `getCallbackSnapshot()` method to the
+bean reads all three flags in a single call that opens no TX, so the state from the
+previous call is still intact.
+
+**Rollback path — use `EJBContext.setRollbackOnly()`.**
+Adding a `doWorkAndRollback()` method that calls `ctx.setRollbackOnly()` triggers the
+rollback path (`afterCompletion(false)`, `beforeCompletion` NOT called) without needing
+`utx.rollback()` from the client side.
+
+This pattern was applied to `OutsideClusterSessionSynchronizationTestCase` and passes.
