@@ -1,10 +1,14 @@
 package org.wildfly.arquillian.openshift.cluster;
 
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotNull;
+
 import org.jboss.arquillian.container.test.api.OperateOnDeployment;
 import org.jboss.arquillian.junit.Arquillian;
 import org.junit.Test;
 import org.junit.runner.RunWith;
-import org.wildfly.arquillian.openshift.incluster.stateful.StatefulRemote;
+import org.wildfly.arquillian.openshift.incluster.failover.bean.Incrementor;
+import org.wildfly.arquillian.openshift.incluster.failover.bean.Result;
 import org.wildfly.arquillian.openshift.profile.InClusterEjbAbstractTestCase;
 
 /**
@@ -18,9 +22,23 @@ public class StatefulStickinessTestCase extends InClusterEjbAbstractTestCase {
     @Test
     @OperateOnDeployment("client")
     public void testSimpleStatefulStickiness() throws Exception {
-        StatefulRemote bean = lookupStatefulBean();
-        for (int i = 0; i < 100; i++) {
-            bean.invoke();
+        Incrementor sfsb = lookupIncrementor("StatefulIncrementorBean", true);
+        try {
+            String target = null;
+            for (int i = 1; i <= 100; i++) {
+                Result<Integer> result = sfsb.increment();
+                assertNotNull("Result should not be null on iteration " + i, result);
+                assertEquals("Counter must be sequential — stickiness lost on iteration " + i,
+                        i, result.getValue().intValue());
+                if (target == null) {
+                    target = result.getNode();
+                    assertNotNull("Node must be reported", target);
+                }
+                assertEquals("All calls must route to the same pod — affinity lost on iteration " + i,
+                        target, result.getNode());
+            }
+        } finally {
+            try { sfsb.remove(); } catch (Exception ignored) {}
         }
     }
 }
