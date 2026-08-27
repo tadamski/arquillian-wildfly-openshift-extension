@@ -148,6 +148,7 @@ Tests for TX coordinator behaviour belong exclusively in the in-cluster suite:
 | `AppExceptionRollbackTestCase` | TX-doom assertions removed | requires client TX |
 | `RequiresNewTransactionTestCase` | outer-TX tests removed | outer TX propagation requires client TX; REQUIRES_NEW isolation is server-side behaviour, not Route-specific |
 | `OutsideClusterSessionSynchronizationTestCase` | rewritten with NOT_SUPPORTED snapshot | see workaround section above |
+| `SequentialTxIndependenceTestCase` | deleted | sequential client-TX isolation is a coordinator concern; between server-side CMT calls there is no state to leak |
 | `BeanManagedTransactionTestCase` | investigate separately | |
 | `CrossServiceTransactionTestCase` | in-cluster only | 2PC across two services requires client TM |
 
