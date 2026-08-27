@@ -136,9 +136,29 @@ public class JpaCrashRecoveryTestCase {
             Thread.sleep(10_000);
         }
 
-        System.out.println("After crash recovery, barCount for 'crash-jpa' = " + barCount);
         assertTrue("JPA data should be recovered after 2PC crash, got barCount=" + barCount,
                 barCount == 1);
+
+        // Check log-store for lingering in-doubt TXs. CrashXAResource.recover()
+        // returns empty, so its TX branch stays in the log-store permanently —
+        // this is expected. The JPA resource IS recovered (barCount == 1 above).
+        String pod0Ip = KubernetesHelper.getPodIp(NS, DEPLOYMENT + "-0");
+        String pod1Ip = KubernetesHelper.getPodIp(NS, DEPLOYMENT + "-1");
+        for (String podIp : new String[]{pod0Ip, pod1Ip}) {
+            KubernetesHelper.managementQuery(podIp,
+                    "{\"operation\":\"probe\","
+                    + "\"address\":[{\"subsystem\":\"transactions\"},{\"log-store\":\"log-store\"}]}",
+                    PRINCIPAL, PASSWORD);
+            String logStore = KubernetesHelper.managementQuery(podIp,
+                    "{\"operation\":\"read-children-names\","
+                    + "\"address\":[{\"subsystem\":\"transactions\"},{\"log-store\":\"log-store\"}],"
+                    + "\"child-type\":\"transactions\"}",
+                    PRINCIPAL, PASSWORD);
+            if (!logStore.contains("[]")) {
+                System.out.println("In-doubt TXs on " + podIp + " (expected from"
+                        + " non-recoverable CrashXAResource): " + logStore);
+            }
+        }
     }
 
     /**
