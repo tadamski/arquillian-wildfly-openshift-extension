@@ -81,6 +81,27 @@ public class CrashServiceBean implements CrashRemote {
     }
 
     @Override
+    @TransactionAttribute(TransactionAttributeType.REQUIRES_NEW)
+    public void persistMultipleAndCrash(String[] names) {
+        try {
+            tm.getTransaction().enlistResource(
+                new CrashXAResource(CrashXAResource.CrashPhase.COMMIT));
+        } catch (Exception e) {
+            throw new RuntimeException("Failed to enlist CrashXAResource", e);
+        }
+
+        for (String name : names) {
+            Foo foo = new Foo();
+            foo.setName(name);
+            foo.incrementBarCount();
+            em.persist(foo);
+        }
+
+        log.info("persistMultipleAndCrash: " + names.length
+                + " entities persisted, TX will halt during commit");
+    }
+
+    @Override
     @TransactionAttribute(TransactionAttributeType.NEVER)
     public int getBarCount(String name) {
         log.info("CrashServiceBean#getBarCount via JDBC on " + System.getProperty("jboss.node.name"));

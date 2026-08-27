@@ -205,6 +205,52 @@ public class JpaCrashRecoveryTestCase {
                 barCount == -1);
     }
 
+    /**
+     * Multiple entities in a single TX that crashes mid-commit. Recovery must
+     * commit ALL prepared resources — not just the first one. Verifies the
+     * recovery manager handles the full set of in-doubt work within one TX.
+     */
+    @Test
+    @OperateOnDeployment("client")
+    public void testMultiEntityCrashRecovery() throws Exception {
+        CrashRemote svc = lookupCrashRemote();
+
+        String[] names = {"multi-a", "multi-b", "multi-c"};
+
+        boolean crashed = false;
+        try {
+            svc.persistMultipleAndCrash(names);
+        } catch (Exception e) {
+            crashed = true;
+        }
+        assertTrue("persistMultipleAndCrash should cause a communication failure", crashed);
+
+        Thread.sleep(5_000);
+        KubernetesHelper.waitForStatefulSetReady(NS, DEPLOYMENT, 2, 180_000);
+        Thread.sleep(10_000);
+
+        svc = lookupCrashRemote();
+        for (String name : names) {
+            int barCount = -1;
+            for (int attempt = 0; attempt < 20; attempt++) {
+                try {
+                    barCount = svc.getBarCount(name);
+                    if (barCount >= 0) {
+                        break;
+                    }
+                } catch (Exception e) {
+                    Thread.sleep(10_000);
+                    svc = lookupCrashRemote();
+                }
+                Thread.sleep(10_000);
+            }
+
+            assertTrue("Entity '" + name + "' should be recovered after multi-entity"
+                    + " 2PC crash, got barCount=" + barCount,
+                    barCount == 1);
+        }
+    }
+
     private CrashRemote lookupCrashRemote() throws Exception {
         AuthenticationConfiguration authConfig = AuthenticationConfiguration.empty()
                 .useName(PRINCIPAL)
