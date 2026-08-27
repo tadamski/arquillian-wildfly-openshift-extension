@@ -141,6 +141,50 @@ public class JpaCrashRecoveryTestCase {
                 barCount == 1);
     }
 
+    /**
+     * Crash during PREPARE phase — different recovery path from commit-phase crash.
+     * When the JVM halts during prepare, the TM never logged a commit decision
+     * (presumed abort). After restart, no recovery should happen — the JPA data
+     * must NOT appear in the database.
+     */
+    @Test
+    @OperateOnDeployment("client")
+    public void testPreparePhaseCrashRollsBack() throws Exception {
+        CrashRemote svc = lookupCrashRemote();
+
+        // Baseline: clean slate
+        svc.persist("prepare-baseline");
+        assertTrue("Baseline should work", svc.getBarCount("prepare-baseline") == 1);
+
+        boolean crashed = false;
+        try {
+            svc.persistAndCrashOnPrepare("prepare-crash");
+        } catch (Exception e) {
+            crashed = true;
+        }
+        assertTrue("persistAndCrashOnPrepare should cause a communication failure", crashed);
+
+        Thread.sleep(5_000);
+        KubernetesHelper.waitForStatefulSetReady(NS, DEPLOYMENT, 2, 180_000);
+        Thread.sleep(10_000);
+
+        svc = lookupCrashRemote();
+        int barCount = -1;
+        for (int attempt = 0; attempt < 10; attempt++) {
+            try {
+                barCount = svc.getBarCount("prepare-crash");
+                break;
+            } catch (Exception e) {
+                Thread.sleep(10_000);
+                svc = lookupCrashRemote();
+            }
+        }
+
+        assertTrue("Prepare-phase crash must result in rollback — data must NOT be in DB,"
+                + " got barCount=" + barCount,
+                barCount == -1);
+    }
+
     private CrashRemote lookupCrashRemote() throws Exception {
         AuthenticationConfiguration authConfig = AuthenticationConfiguration.empty()
                 .useName(PRINCIPAL)

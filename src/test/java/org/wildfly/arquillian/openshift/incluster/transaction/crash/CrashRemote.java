@@ -6,5 +6,6 @@ import jakarta.ejb.Remote;
 public interface CrashRemote {
     void persist(String name);
     void persistAndCrash(String name);
+    void persistAndCrashOnPrepare(String name);
     int getBarCount(String name);
 }

@@ -62,6 +62,25 @@ public class CrashServiceBean implements CrashRemote {
     }
 
     @Override
+    @TransactionAttribute(TransactionAttributeType.REQUIRES_NEW)
+    public void persistAndCrashOnPrepare(String name) {
+        try {
+            tm.getTransaction().enlistResource(
+                new CrashXAResource(CrashXAResource.CrashPhase.PREPARE));
+        } catch (Exception e) {
+            throw new RuntimeException("Failed to enlist CrashXAResource", e);
+        }
+
+        em.createQuery("DELETE FROM Foo").executeUpdate();
+        Foo foo = new Foo();
+        foo.setName(name);
+        foo.incrementBarCount();
+        em.persist(foo);
+
+        log.info("persistAndCrashOnPrepare: JPA work done, TX will halt during prepare. name=" + name);
+    }
+
+    @Override
     @TransactionAttribute(TransactionAttributeType.NEVER)
     public int getBarCount(String name) {
         log.info("CrashServiceBean#getBarCount via JDBC on " + System.getProperty("jboss.node.name"));
