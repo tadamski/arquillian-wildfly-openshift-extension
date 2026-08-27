@@ -100,14 +100,42 @@ public class JdbcTxStoreRecoveryTestCase {
     public void testJdbcTxStoreConfigured() throws Exception {
         String pod0Ip = KubernetesHelper.getPodIp(NS, DEPLOYMENT + "-0");
 
-        String query = "{\"operation\":\"read-resource\","
+        String txConfig = KubernetesHelper.managementQuery(pod0Ip,
+                "{\"operation\":\"read-resource\","
                 + "\"address\":[{\"subsystem\":\"transactions\"}],"
-                + "\"include-runtime\":true}";
-        String response = KubernetesHelper.managementQuery(pod0Ip, query, PRINCIPAL, PASSWORD);
-        System.out.println("TX subsystem config on " + DEPLOYMENT + "-0: " + response);
+                + "\"include-runtime\":true}",
+                PRINCIPAL, PASSWORD);
 
-        assertTrue("TX subsystem should use JDBC store backed by PostgreSQLDS",
-                response.contains("jdbc") || response.contains("PostgreSQL"));
+        assertTrue("JDBC store must be configured, got: " + txConfig,
+                txConfig.contains("jdbc") || txConfig.contains("TxStoreDS"));
+
+        String recoveryListener = KubernetesHelper.managementQuery(pod0Ip,
+                "{\"operation\":\"read-attribute\","
+                + "\"address\":[{\"subsystem\":\"transactions\"}],"
+                + "\"name\":\"recovery-listener\"}",
+                PRINCIPAL, PASSWORD);
+
+        assertTrue("recovery-listener must be enabled for subordinate TX recovery, got: "
+                + recoveryListener,
+                recoveryListener.contains("true"));
+    }
+
+    @Test
+    @OperateOnDeployment("client")
+    public void testNodeIdentifiersAreUnique() throws Exception {
+        String pod0Ip = KubernetesHelper.getPodIp(NS, DEPLOYMENT + "-0");
+        String pod1Ip = KubernetesHelper.getPodIp(NS, DEPLOYMENT + "-1");
+
+        String nodeQuery = "{\"operation\":\"read-attribute\","
+                + "\"address\":[{\"subsystem\":\"transactions\"}],"
+                + "\"name\":\"node-identifier\","
+                + "\"resolve-expressions\":true}";
+        String node0 = KubernetesHelper.managementQuery(pod0Ip, nodeQuery, PRINCIPAL, PASSWORD);
+        String node1 = KubernetesHelper.managementQuery(pod1Ip, nodeQuery, PRINCIPAL, PASSWORD);
+
+        assertTrue("TX node identifiers must differ across pods for JDBC store recovery"
+                + " — pod-0: " + node0 + ", pod-1: " + node1,
+                !node0.equals(node1));
     }
 
     @Test
@@ -159,15 +187,19 @@ public class JdbcTxStoreRecoveryTestCase {
         boolean commitFailed = false;
         try {
             utx.commit();
-            System.out.println("Commit succeeded (pod survived long enough for 2PC)");
         } catch (Exception e) {
             commitFailed = true;
-            System.out.println("Commit failed as expected: " + e.getClass().getSimpleName()
-                    + ": " + e.getMessage());
             try { utx.rollback(); } catch (Exception ignored) {}
         }
 
-        System.out.println("Waiting for " + DEPLOYMENT + "-0 to restart...");
+        // deletePod sends SIGTERM — 2PC may complete before shutdown.
+        // Both outcomes are valid; the post-restart liveness check is
+        // the main assertion. For deterministic crash recovery, use
+        // JpaCrashRecoveryTestCase (Runtime.halt via CrashXAResource).
+        System.out.println(commitFailed
+                ? "Commit failed after pod kill — recovery path exercised"
+                : "Commit succeeded despite pod kill — 2PC completed before shutdown");
+
         KubernetesHelper.waitForPodReady(NS, DEPLOYMENT + "-0", 120_000);
         Thread.sleep(15_000);
 
