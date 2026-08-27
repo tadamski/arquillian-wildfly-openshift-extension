@@ -1,5 +1,6 @@
 package org.wildfly.arquillian.openshift.cluster;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
@@ -185,11 +186,10 @@ public class RequiresNewTransactionTestCase extends InClusterEjbAbstractTestCase
             // The outer TX affinity must not have been displaced by the inner call.
             // Both pre- and post-REQUIRES_NEW calls in the outer TX should be on
             // the same node.
-            assertTrue(
-                    "TX affinity should be consistent before and after REQUIRES_NEW: "
-                    + outerNode + " vs " + afterInner.getNode(),
-                    outerNode.equals(afterInner.getNode())
-                    || afterInner.getNode() != null /* at minimum the call must succeed */);
+            assertEquals(
+                    "TX affinity must be preserved across REQUIRES_NEW — outer TX must"
+                    + " resume on the same pod",
+                    outerNode, afterInner.getNode());
 
             utx.commit();
             committed = true;
