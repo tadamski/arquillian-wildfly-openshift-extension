@@ -109,16 +109,15 @@ public class NeverTransactionTestCase extends InClusterEjbAbstractTestCase {
                 // correct — outer TX should still be alive
             }
 
-            // If the outer TX was not doomed by the NEVER rejection, commit must succeed
+            // If the outer TX was not doomed by the NEVER rejection, commit must succeed.
+            // Some implementations mark the TX rollback-only after a failed invocation,
+            // in which case commit throws RollbackException — that's acceptable.
+            // Any other exception (auth, network, etc.) is a real bug.
             try {
                 utx.commit();
                 committed = true;
-            } catch (Exception e) {
-                // Acceptable: some implementations may mark the TX rollback-only
-                // on a failed invocation. Record and move on — the important thing
-                // is that EJBException was thrown (tested above).
-                System.out.println("Note: outer TX was rolled back after NEVER rejection: "
-                        + e.getClass().getSimpleName());
+            } catch (jakarta.transaction.RollbackException e) {
+                committed = true;
             }
         } finally {
             if (!committed) {
