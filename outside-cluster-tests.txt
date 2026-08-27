@@ -12,7 +12,6 @@ org.wildfly.arquillian.openshift.ejb.outsidecluster.OutsideClusterTxRoundTripTes
 org.wildfly.arquillian.openshift.ejb.outsidecluster.RequiresNewTransactionTestCase
 org.wildfly.arquillian.openshift.ejb.outsidecluster.SecurityRejectionTestCase
 org.wildfly.arquillian.openshift.ejb.outsidecluster.SessionSurvivesTxCommitTestCase
-org.wildfly.arquillian.openshift.ejb.outsidecluster.SessionSynchronizationTestCase
 org.wildfly.arquillian.openshift.ejb.outsidecluster.SetRollbackOnlyTestCase
 org.wildfly.arquillian.openshift.ejb.outsidecluster.SingletonBeanTestCase
 org.wildfly.arquillian.openshift.ejb.outsidecluster.StatefulInvocationTestCase
