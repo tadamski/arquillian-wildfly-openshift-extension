@@ -75,13 +75,22 @@ public class TxRecoveryTestCase extends InClusterEjbAbstractTestCase {
                 + "\"address\":[{\"subsystem\":\"transactions\"}],"
                 + "\"name\":\"object-store-path\"}";
         String response = KubernetesHelper.managementQuery(pod0Ip, query, PRINCIPAL, PASSWORD);
-        System.out.println("TX object-store path: " + response);
+
+        String path = extractResultValue(response);
+        assertNotNull("object-store-path must be set", path);
+        assertTrue("object-store-path should be 'tx-object-store', got: " + path,
+                path.contains("tx-object-store"));
 
         String relQuery = "{\"operation\":\"read-attribute\","
                 + "\"address\":[{\"subsystem\":\"transactions\"}],"
                 + "\"name\":\"object-store-relative-to\"}";
         String relResponse = KubernetesHelper.managementQuery(pod0Ip, relQuery, PRINCIPAL, PASSWORD);
-        System.out.println("TX object-store relative-to: " + relResponse);
+
+        String relativeTo = extractResultValue(relResponse);
+        assertNotNull("object-store-relative-to must be set", relativeTo);
+        assertTrue("object-store must be relative to persistent dir (jboss.server.data.dir),"
+                + " got: " + relativeTo,
+                relativeTo.contains("jboss.server.data.dir"));
     }
 
     @Test
@@ -130,32 +139,23 @@ public class TxRecoveryTestCase extends InClusterEjbAbstractTestCase {
         boolean commitFailed = false;
         try {
             utx.commit();
-            System.out.println("Commit succeeded (pod alive during 2PC)");
         } catch (Exception e) {
             commitFailed = true;
-            System.out.println("Commit failed as expected: " + e.getClass().getSimpleName()
-                    + ": " + e.getMessage());
             try {
                 utx.rollback();
             } catch (Exception ignored) {}
         }
 
-        System.out.println("Waiting for " + targetPod + " to restart...");
+        // deletePod sends SIGTERM → graceful shutdown may complete the 2PC before
+        // the JVM exits. Both outcomes are valid for this test; the pod-restart
+        // lifecycle is the main thing under test. For deterministic mid-2PC crash
+        // recovery, use JpaCrashRecoveryTestCase (Runtime.halt).
+        System.out.println(commitFailed
+                ? "Commit failed after pod kill — recovery path exercised"
+                : "Commit succeeded despite pod kill — 2PC completed before shutdown");
+
         KubernetesHelper.waitForPodReady(NS, targetPod, 120_000);
         Thread.sleep(15_000);
-
-        try {
-            String podIp = KubernetesHelper.getPodIp(NS, targetPod);
-            String txStats = KubernetesHelper.managementQuery(podIp,
-                    "{\"operation\":\"read-resource\","
-                    + "\"address\":[{\"subsystem\":\"transactions\"}],"
-                    + "\"include-runtime\":true}",
-                    PRINCIPAL, PASSWORD);
-            System.out.println("TX stats on restarted " + targetPod + ": " + txStats);
-        } catch (Exception e) {
-            System.out.println("Could not query TX stats on restarted " + targetPod
-                    + " (non-fatal): " + e.getMessage());
-        }
 
         MandatoryCounter freshMc = lookupMandatoryCounter();
         boolean postRecoveryOk = false;
