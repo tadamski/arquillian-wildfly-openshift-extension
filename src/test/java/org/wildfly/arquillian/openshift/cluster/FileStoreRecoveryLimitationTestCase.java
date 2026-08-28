@@ -10,7 +10,6 @@ import javax.naming.InitialContext;
 import org.jboss.arquillian.container.test.api.Deployment;
 import org.jboss.arquillian.container.test.api.OperateOnDeployment;
 import org.jboss.arquillian.junit.Arquillian;
-import org.junit.Ignore;
 import org.jboss.shrinkwrap.api.ShrinkWrap;
 import org.jboss.shrinkwrap.api.asset.StringAsset;
 import org.jboss.shrinkwrap.api.spec.JavaArchive;
@@ -36,18 +35,9 @@ import org.wildfly.security.auth.client.MatchRule;
  *
  * This is the negative test that motivates using JDBC TX store.
  *
- * TODO: Test premise broken — postgresql-default-datasource is non-XA.
- * WildFly uses LRCO (Last Resource Commit Optimization): PostgreSQL is
- * committed BEFORE XA resources, so data is already visible before the
- * CrashXAResource halt. No XA-prepared state to recover.
- * Options to fix:
- *   A. Configure an XA PostgreSQL datasource (proper 2PC)
- *   B. Redesign to test TX log locality directly (log-store entries
- *      exist only on the pod that created them)
- *   C. Drop this test — the limitation is real but not testable with
- *      non-XA datasources
+ * Uses XA datasource so PostgreSQL participates in real 2PC — without XA,
+ * LRCO commits data before the crash, making the test premise invalid.
  */
-@Ignore("postgresql-default-datasource is non-XA — LRCO commits data before crash, no XA-prepared state to recover")
 @RunWith(Arquillian.class)
 public class FileStoreRecoveryLimitationTestCase {
 
@@ -82,6 +72,7 @@ public class FileStoreRecoveryLimitationTestCase {
                 .setReplicas(2)
                 .setPrincipal(PRINCIPAL)
                 .setPassword(PASSWORD)
+                .setXaDatasource(true)
                 // NO setJdbcTxStore — file-based store is the default
                 .addSystemProperty("POSTGRESQL_USER", "postgres")
                 .addSystemProperty("POSTGRESQL_PASSWORD", "postgres")

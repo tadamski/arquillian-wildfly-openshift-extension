@@ -29,6 +29,7 @@ public class WildFlyServerDescriptor implements Descriptor {
     private String principal;
     private String password;
     private boolean jdbcTxStore;
+    private boolean xaDatasource;
 
     public WildFlyServerDescriptor(Archive<?> archive) {
         this.archive = archive;
@@ -96,6 +97,9 @@ public class WildFlyServerDescriptor implements Descriptor {
         if (jdbcTxStore) {
             sb.append("-jdbctxstore");
         }
+        if (xaDatasource) {
+            sb.append("-xads");
+        }
         String result = "";
         try {
             result = encodeSHA256(
@@ -147,6 +151,15 @@ public class WildFlyServerDescriptor implements Descriptor {
 
     public boolean isJdbcTxStore() {
         return jdbcTxStore;
+    }
+
+    public WildFlyServerDescriptor setXaDatasource(boolean xaDatasource) {
+        this.xaDatasource = xaDatasource;
+        return this;
+    }
+
+    public boolean isXaDatasource() {
+        return xaDatasource;
     }
 
     @Override

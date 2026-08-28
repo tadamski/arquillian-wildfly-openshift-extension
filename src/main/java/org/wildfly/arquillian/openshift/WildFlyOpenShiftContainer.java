@@ -233,6 +233,9 @@ public class WildFlyOpenShiftContainer implements DeployableContainer<WildFlyOpe
             if (serverDescriptor.isJdbcTxStore()) {
                 configureJdbcTxStore(serverName);
             }
+            if (serverDescriptor.isXaDatasource()) {
+                configureXaDatasource(serverName);
+            }
             configurePassivationCache(serverName);
             fixEjb3ModuleXml(serverName);
             fixHttpClientModule(serverName);
@@ -458,6 +461,61 @@ public class WildFlyOpenShiftContainer implements DeployableContainer<WildFlyOpe
                 "                <drivers>");
         Files.writeString(standaloneXml, xml, StandardCharsets.UTF_8);
         log.info("Configured JDBC TX object store with non-JTA TxStoreDS for " + serverName);
+    }
+
+    /**
+     * Replaces the Galleon-provisioned non-XA {@code PostgreSQLDS} datasource with an XA variant
+     * using {@code org.postgresql.xa.PGXADataSource}.
+     * <p>
+     * Without this, WildFly uses LRCO (Last Resource Commit Optimization) for the non-XA
+     * datasource: {@code connection.commit()} runs BEFORE XA resources commit. This means
+     * data is already visible in PostgreSQL before a crash — no XA-prepared state exists
+     * for the recovery manager to complete. With an XA datasource, PostgreSQL participates
+     * in real 2PC: data stays in {@code XA PREPARE} state until the recovery manager issues
+     * {@code XA COMMIT} after restart.
+     * <p>
+     * <b>Prerequisite:</b> PostgreSQL must have {@code max_prepared_transactions > 0}
+     * (default is 0, which disables XA). Set it in {@code postgresql.conf} or via
+     * {@code ALTER SYSTEM SET max_prepared_transactions = 10; SELECT pg_reload_conf();}.
+     */
+    private void configureXaDatasource(String serverName) throws IOException {
+        Path standaloneXml = Path.of(serverName, "standalone", "configuration", "standalone.xml");
+        if (!Files.exists(standaloneXml)) {
+            return;
+        }
+        String xml = Files.readString(standaloneXml, StandardCharsets.UTF_8);
+        xml = xml.replaceAll(
+                "(?s)<datasource[^>]*pool-name=\"PostgreSQLDS\"[^>]*>.*?</datasource>\\s*",
+                "");
+        String xaDs =
+                "<xa-datasource jndi-name=\"java:jboss/datasources/PostgreSQLDS\"" +
+                " pool-name=\"PostgreSQLDS\" enabled=\"true\">\n" +
+                "                        <xa-datasource-property name=\"ServerName\">" +
+                "${env.POSTGRESQL_HOST:localhost}</xa-datasource-property>\n" +
+                "                        <xa-datasource-property name=\"PortNumber\">" +
+                "${env.POSTGRESQL_PORT:5432}</xa-datasource-property>\n" +
+                "                        <xa-datasource-property name=\"DatabaseName\">" +
+                "${env.POSTGRESQL_DATABASE}</xa-datasource-property>\n" +
+                "                        <xa-datasource-class>" +
+                "org.postgresql.xa.PGXADataSource</xa-datasource-class>\n" +
+                "                        <driver>postgresql</driver>\n" +
+                "                        <xa-pool>\n" +
+                "                            <min-pool-size>0</min-pool-size>\n" +
+                "                            <max-pool-size>20</max-pool-size>\n" +
+                "                        </xa-pool>\n" +
+                "                        <security user-name=\"${env.POSTGRESQL_USER}\"" +
+                " password=\"${env.POSTGRESQL_PASSWORD}\"/>\n" +
+                "                        <validation>\n" +
+                "                            <valid-connection-checker class-name=\"" +
+                "org.jboss.jca.adapters.jdbc.extensions.postgres.PostgreSQLValidConnectionChecker\"/>\n" +
+                "                            <exception-sorter class-name=\"" +
+                "org.jboss.jca.adapters.jdbc.extensions.postgres.PostgreSQLExceptionSorter\"/>\n" +
+                "                        </validation>\n" +
+                "                    </xa-datasource>\n" +
+                "                    ";
+        xml = xml.replace("<drivers>", xaDs + "<drivers>");
+        Files.writeString(standaloneXml, xml, StandardCharsets.UTF_8);
+        log.info("Replaced non-XA PostgreSQLDS with XA datasource (PGXADataSource) in " + serverName);
     }
 
     private void configureJGroupsTcpPing(String serverName) throws IOException {

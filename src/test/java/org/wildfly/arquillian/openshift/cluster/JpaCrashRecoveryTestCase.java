@@ -74,6 +74,7 @@ public class JpaCrashRecoveryTestCase {
                 .setPrincipal(PRINCIPAL)
                 .setPassword(PASSWORD)
                 .setJdbcTxStore(true)
+                .setXaDatasource(true)
                 .addSystemProperty("POSTGRESQL_USER", "postgres")
                 .addSystemProperty("POSTGRESQL_PASSWORD", "postgres")
                 .addSystemProperty("POSTGRESQL_DATABASE", "postgres")
