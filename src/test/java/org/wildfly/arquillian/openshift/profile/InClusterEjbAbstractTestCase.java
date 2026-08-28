@@ -52,6 +52,8 @@ import org.wildfly.arquillian.openshift.cluster.bean.RollbackMarkerBean;
 import org.wildfly.arquillian.openshift.cluster.bean.RollbackMarkerRemote;
 import org.wildfly.arquillian.openshift.cluster.bean.SyncCounter;
 import org.wildfly.arquillian.openshift.cluster.bean.SyncCounterBean;
+import org.wildfly.arquillian.openshift.cluster.bean.TransactionCheckerBean;
+import org.wildfly.arquillian.openshift.cluster.bean.TransactionCheckerRemote;
 import org.wildfly.arquillian.openshift.cluster.bean.TestAppException;
 import org.wildfly.arquillian.openshift.cluster.bean.TimeoutStatefulBean;
 import org.wildfly.arquillian.openshift.cluster.bean.TimeoutStatefulRemote;
@@ -105,6 +107,7 @@ public abstract class InClusterEjbAbstractTestCase {
         war.addClasses(AsyncEchoRemote.class, ForwardingRemote.class, BackendEchoRemote.class);
         war.addClasses(PassivationRemote.class);
         war.addClasses(SyncCounter.class);
+        war.addClasses(TransactionCheckerRemote.class);
         war.addClasses(ContextDataEcho.class, ContextDataInterceptor.class);
         war.addAsManifestResource("wildfly-config.xml");
         war.addAsManifestResource(new StringAsset(
@@ -141,6 +144,7 @@ public abstract class InClusterEjbAbstractTestCase {
         jar.addClasses(PassivationRemote.class, PassivationBean.class);
         jar.addClasses(SyncCounter.class, SyncCounterBean.class);
         jar.addClasses(ContextDataEcho.class, ContextDataEchoBean.class, ContextDataInterceptor.class);
+        jar.addClasses(TransactionCheckerRemote.class, TransactionCheckerBean.class);
         return new WildFlyServerDescriptor(jar)
                 .setReplicas(2)
                 .setPrincipal(PRINCIPAL)
@@ -308,5 +312,11 @@ public abstract class InClusterEjbAbstractTestCase {
         InitialContext ic = createInitialContext("service");
         return (SessionSyncBeanRemote) ic.lookup("java:service/SessionSyncBean!"
                 + SessionSyncBeanRemote.class.getName() + "?stateful=true");
+    }
+
+    protected TransactionCheckerRemote lookupTransactionChecker() throws Exception {
+        InitialContext ic = createInitialContext("service");
+        return (TransactionCheckerRemote) ic.lookup("java:service/TransactionCheckerBean!"
+                + TransactionCheckerRemote.class.getName());
     }
 }

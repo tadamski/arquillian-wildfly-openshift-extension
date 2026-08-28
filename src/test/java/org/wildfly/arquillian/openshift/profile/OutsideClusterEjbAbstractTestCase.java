@@ -50,6 +50,8 @@ import org.wildfly.arquillian.openshift.cluster.bean.SingletonCounterBean;
 import org.wildfly.arquillian.openshift.cluster.bean.SingletonCounterRemote;
 import org.wildfly.arquillian.openshift.cluster.bean.SyncCounter;
 import org.wildfly.arquillian.openshift.cluster.bean.SyncCounterBean;
+import org.wildfly.arquillian.openshift.cluster.bean.TransactionCheckerBean;
+import org.wildfly.arquillian.openshift.cluster.bean.TransactionCheckerRemote;
 import org.wildfly.arquillian.openshift.cluster.bean.TestAppException;
 import org.wildfly.arquillian.openshift.cluster.bean.TimeoutStatefulBean;
 import org.wildfly.arquillian.openshift.cluster.bean.TimeoutStatefulRemote;
@@ -128,6 +130,7 @@ public abstract class OutsideClusterEjbAbstractTestCase {
         jar.addClasses(ForwardingRemote.class, ForwardingBean.class);
         jar.addClasses(PassivationRemote.class, PassivationBean.class);
         jar.addClasses(SyncCounter.class, SyncCounterBean.class);
+        jar.addClasses(TransactionCheckerRemote.class, TransactionCheckerBean.class);
         jar.addClasses(ContextDataEcho.class, ContextDataEchoBean.class,
                 ContextDataInterceptor.class);
         jar.addClasses(BackendEchoRemote.class);
@@ -306,5 +309,11 @@ public abstract class OutsideClusterEjbAbstractTestCase {
         return (SessionSyncBeanRemote) createInitialContext().lookup(
                 "java:service/SessionSyncBean!"
                 + SessionSyncBeanRemote.class.getName() + "?stateful=true");
+    }
+
+    protected TransactionCheckerRemote lookupTransactionChecker() throws Exception {
+        return (TransactionCheckerRemote) createInitialContext().lookup(
+                "java:service/TransactionCheckerBean!"
+                + TransactionCheckerRemote.class.getName());
     }
 }

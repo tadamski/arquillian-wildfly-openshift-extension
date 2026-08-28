@@ -3,19 +3,23 @@ package org.wildfly.arquillian.openshift.cluster;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
+import java.util.UUID;
+
 import jakarta.transaction.UserTransaction;
 
 import org.jboss.arquillian.container.test.api.OperateOnDeployment;
 import org.jboss.arquillian.junit.Arquillian;
 import org.junit.Test;
 import org.junit.runner.RunWith;
+import org.wildfly.arquillian.openshift.cluster.bean.TransactionCheckerRemote;
 import org.wildfly.arquillian.openshift.incluster.failover.bean.Incrementor;
 import org.wildfly.arquillian.openshift.incluster.failover.bean.Result;
 import org.wildfly.arquillian.openshift.profile.InClusterEjbAbstractTestCase;
 
 /**
  * Tests basic client-side UserTransaction rollback over EJB-over-HTTP. Begins a TX,
- * invokes a SLSB, and rolls back. Expects the rollback to complete cleanly.
+ * invokes a SLSB, and rolls back. Verifies server-side rollback via a singleton
+ * TransactionChecker — afterCompletion must report ROLLEDBACK status.
  */
 @RunWith(Arquillian.class)
 public class TxRollbackTestCase extends InClusterEjbAbstractTestCase {
@@ -24,10 +28,13 @@ public class TxRollbackTestCase extends InClusterEjbAbstractTestCase {
     @OperateOnDeployment("client")
     public void testTxRollback() throws Exception {
         Incrementor slsb = lookupIncrementor("StatelessIncrementorBean", false);
+        TransactionCheckerRemote checker = lookupTransactionChecker();
         UserTransaction utx = lookupUserTransaction();
 
+        String txKey = UUID.randomUUID().toString();
         utx.begin();
         try {
+            checker.registerForCurrentTx(txKey);
             Result<Integer> result = slsb.increment();
             assertNotNull("EJB call within TX must return a result", result);
             assertTrue("Increment value must be positive, got: " + result.getValue(),
@@ -36,5 +43,14 @@ public class TxRollbackTestCase extends InClusterEjbAbstractTestCase {
         } finally {
             utx.rollback();
         }
+
+        int[] outcome = new int[3];
+        for (int i = 0; i < 20; i++) {
+            outcome = checker.getOutcome(txKey);
+            if (outcome[2] > 0) break;
+        }
+        assertTrue("Server must not see beforeCompletion on rollback", outcome[0] == 0);
+        assertTrue("Server must not see commit", outcome[1] == 0);
+        assertTrue("Server must see afterCompletion(ROLLEDBACK)", outcome[2] >= 1);
     }
 }

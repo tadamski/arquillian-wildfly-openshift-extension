@@ -1,34 +1,57 @@
 package org.wildfly.arquillian.openshift.ejb.outsidecluster;
 
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertTrue;
+
+import java.util.UUID;
 
 import jakarta.transaction.UserTransaction;
 
 import org.jboss.arquillian.junit.Arquillian;
+import org.junit.After;
 import org.junit.Test;
 import org.junit.runner.RunWith;
+import org.wildfly.arquillian.openshift.cluster.bean.TransactionCheckerRemote;
 import org.wildfly.arquillian.openshift.incluster.failover.bean.Incrementor;
 import org.wildfly.arquillian.openshift.incluster.failover.bean.Result;
 import org.wildfly.arquillian.openshift.profile.OutsideClusterEjbAbstractTestCase;
 
 /**
  * Outside-cluster: tests basic client-side {@link UserTransaction} rollback
- * through the OpenShift Route.  Begins a TX, invokes a SLSB, and rolls back.
+ * through the OpenShift Route.  Verifies server-side rollback via the singleton
+ * TransactionChecker — afterCompletion must report ROLLEDBACK status.
  */
 @RunWith(Arquillian.class)
 public class TxRollbackTestCase extends OutsideClusterEjbAbstractTestCase {
 
+    @After
+    public void cleanup() {
+        cleanupTransaction();
+    }
+
     @Test
     public void testTxRollback() throws Exception {
         Incrementor slsb = lookupIncrementor("StatelessIncrementorBean", false);
+        TransactionCheckerRemote checker = lookupTransactionChecker();
         UserTransaction utx = lookupUserTransaction();
 
+        String txKey = UUID.randomUUID().toString();
         utx.begin();
         try {
+            checker.registerForCurrentTx(txKey);
             Result<Integer> result = slsb.increment();
             assertNotNull(result);
         } finally {
             utx.rollback();
         }
+
+        int[] outcome = new int[3];
+        for (int i = 0; i < 20; i++) {
+            outcome = checker.getOutcome(txKey);
+            if (outcome[2] > 0) break;
+        }
+        assertTrue("Server must not see beforeCompletion on rollback", outcome[0] == 0);
+        assertTrue("Server must not see commit", outcome[1] == 0);
+        assertTrue("Server must see afterCompletion(ROLLEDBACK)", outcome[2] >= 1);
     }
 }
