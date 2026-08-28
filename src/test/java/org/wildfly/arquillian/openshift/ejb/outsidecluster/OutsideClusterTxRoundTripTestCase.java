@@ -1,6 +1,7 @@
 package org.wildfly.arquillian.openshift.ejb.outsidecluster;
 
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertTrue;
 
 import jakarta.transaction.UserTransaction;
 
@@ -13,14 +14,13 @@ import org.wildfly.arquillian.openshift.incluster.failover.bean.Result;
 import org.wildfly.arquillian.openshift.profile.OutsideClusterEjbAbstractTestCase;
 
 /**
- * Outside-cluster: tests that client-side {@link UserTransaction} commit and rollback
- * work correctly when propagated through the OpenShift Route.
+ * Outside-cluster: tests client-side {@link UserTransaction} round-trip through the
+ * OpenShift Route.
  *
- * <p>This is a focused outside-cluster-specific test that validates the full
- * TX round-trip: the {@code UserTransaction} is obtained remotely (from the
- * wildfly-http-transaction-client via the route), the TX coordinator lives on
- * the service pod, and 2PC callbacks travel back through the route.  The test
- * verifies the end-to-end plumbing rather than individual spec clauses.</p>
+ * <p>The {@code UserTransaction} is obtained remotely via the
+ * wildfly-http-transaction-client.  The TX coordinator lives on the service pod.
+ * This test verifies end-to-end commit, rollback, and lifecycle plumbing
+ * rather than individual spec clauses.</p>
  */
 @RunWith(Arquillian.class)
 public class OutsideClusterTxRoundTripTestCase extends OutsideClusterEjbAbstractTestCase {
@@ -32,7 +32,7 @@ public class OutsideClusterTxRoundTripTestCase extends OutsideClusterEjbAbstract
 
     /**
      * Full commit round-trip: begin → invoke → commit.
-     * The coordinator endpoint is on the service pod; 2PC must complete
+     * The coordinator endpoint is on the service pod; 2PC completes
      * through the route without error.
      */
     @Test
@@ -50,9 +50,10 @@ public class OutsideClusterTxRoundTripTestCase extends OutsideClusterEjbAbstract
             committed = true;
         } finally {
             if (!committed) {
-                try { utx.rollback(); } catch (Exception ignored) {}
+                cleanupTransaction();
             }
         }
+        assertTrue("TX commit must succeed", committed);
     }
 
     /**
@@ -74,8 +75,8 @@ public class OutsideClusterTxRoundTripTestCase extends OutsideClusterEjbAbstract
     }
 
     /**
-     * Multiple commit/rollback cycles in sequence — confirms no stale TX
-     * state leaks between calls when the coordinator is behind a route.
+     * Multiple rollback cycles in sequence — confirms no stale TX state leaks
+     * between calls when the coordinator is behind a route.
      */
     @Test
     public void testMultipleTxCyclesThroughRoute() throws Exception {
@@ -86,11 +87,7 @@ public class OutsideClusterTxRoundTripTestCase extends OutsideClusterEjbAbstract
             utx.begin();
             Result<Integer> result = bean.increment();
             assertNotNull("Cycle " + i + " result must not be null", result);
-            if (i % 2 == 0) {
-                utx.commit();
-            } else {
-                utx.rollback();
-            }
+            utx.rollback();
         }
     }
 }

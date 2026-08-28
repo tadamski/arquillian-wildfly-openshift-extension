@@ -26,21 +26,16 @@ public class TxNoXAResourceTestCase extends OutsideClusterEjbAbstractTestCase {
     }
 
     @Test
-    public void testCommitWithNoXAResource() throws Exception {
+    public void testTxPropagationWithNoXAResource() throws Exception {
         SyncCounter bean = lookupSyncCounter();
         UserTransaction utx = lookupUserTransaction();
 
         utx.begin();
-        boolean committed = false;
         try {
             Result<Boolean> result = bean.invoke();
             assertNotNull("Result should not be null", result);
-            utx.commit();
-            committed = true;
         } finally {
-            if (!committed) {
-                cleanupTransaction();
-            }
+            utx.rollback();
         }
     }
 

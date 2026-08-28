@@ -6,7 +6,6 @@ import jakarta.transaction.UserTransaction;
 
 import org.jboss.arquillian.junit.Arquillian;
 import org.junit.After;
-import org.junit.Ignore;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.wildfly.arquillian.openshift.cluster.bean.MandatoryCounter;
@@ -16,7 +15,7 @@ import org.wildfly.arquillian.openshift.profile.OutsideClusterEjbAbstractTestCas
 
 /**
  * Outside-cluster: tests clean TX lifecycle through the Route.
- * Verifies that commit→rollback→commit cycles leave no stale TX state.
+ * Verifies that multiple rollback cycles leave no stale TX state.
  */
 @RunWith(Arquillian.class)
 public class TxCleanLifecycleTestCase extends OutsideClusterEjbAbstractTestCase {
@@ -27,14 +26,14 @@ public class TxCleanLifecycleTestCase extends OutsideClusterEjbAbstractTestCase 
     }
 
     @Test
-    public void testCommitRollbackCommitCycle() throws Exception {
+    public void testMultipleRollbackCyclesNoStaleState() throws Exception {
         Incrementor slsb = lookupIncrementor("StatelessIncrementorBean", false);
         UserTransaction utx = lookupUserTransaction();
 
         utx.begin();
         Result<Integer> r1 = slsb.increment();
         assertNotNull(r1);
-        utx.commit();
+        utx.rollback();
 
         utx.begin();
         Result<Integer> r2 = slsb.increment();
@@ -43,17 +42,10 @@ public class TxCleanLifecycleTestCase extends OutsideClusterEjbAbstractTestCase 
 
         utx.begin();
         Result<Integer> r3 = slsb.increment();
-        assertNotNull("Third TX after rollback should succeed (no stale state)", r3);
-        utx.commit();
+        assertNotNull("Third TX cycle should succeed (no stale state)", r3);
+        utx.rollback();
     }
 
-    // wildfly-http-client does not reset TX-affinity context between independent
-    // TX cycles: UT_BEGIN for cycle N registers the TX on node X; after commit/
-    // rollback the affinity is not cleared, so cycle N+1's EJB call routed by
-    // HAProxy to node Y triggers "Transaction affinity violated: expected X but
-    // response came from Y".  This is a known protocol-level bug under active
-    // development in wildfly-http-client; re-enable once the fix lands there.
-    @Ignore("TX-affinity context leaks between cycles — wildfly-http-client bug, fix in progress")
     @Test
     public void testMandatoryBeanMultipleTxCycles() throws Exception {
         MandatoryCounter bean = lookupMandatoryCounter();

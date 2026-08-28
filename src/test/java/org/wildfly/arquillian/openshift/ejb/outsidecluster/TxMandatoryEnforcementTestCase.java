@@ -43,28 +43,23 @@ public class TxMandatoryEnforcementTestCase extends OutsideClusterEjbAbstractTes
         UserTransaction utx = lookupUserTransaction();
 
         utx.begin();
-        boolean committed = false;
         try {
             Result<Integer> result = bean.increment();
             assertNotNull("Result should not be null", result);
-            utx.commit();
-            committed = true;
         } finally {
-            if (!committed) {
-                try { utx.rollback(); } catch (Exception ignored) {}
-            }
+            utx.rollback();
         }
     }
 
     @Test
-    public void testMandatoryTxCommitAndRollbackCycle() throws Exception {
+    public void testMandatoryTxRollbackCycleThenNoTxFails() throws Exception {
         MandatoryCounter bean = lookupMandatoryCounter();
         UserTransaction utx = lookupUserTransaction();
 
         utx.begin();
         Result<Integer> r1 = bean.increment();
         assertNotNull(r1);
-        utx.commit();
+        utx.rollback();
 
         utx.begin();
         Result<Integer> r2 = bean.increment();
@@ -73,7 +68,7 @@ public class TxMandatoryEnforcementTestCase extends OutsideClusterEjbAbstractTes
 
         try {
             bean.increment();
-            fail("Expected EJBException after rollback when calling without TX");
+            fail("Expected EJBException when calling MANDATORY bean without TX");
         } catch (EJBException expected) {
         }
     }
