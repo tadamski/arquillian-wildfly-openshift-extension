@@ -21,18 +21,13 @@ public class SyncCounterBean implements SyncCounter {
     private TransactionSynchronizationRegistry txSyncRegistry;
 
     @Override
-    public Result<Boolean> invoke(boolean expectCommit) {
-        final boolean[] called = {false, false};
+    public Result<Boolean> invoke() {
         txSyncRegistry.registerInterposedSynchronization(new Synchronization() {
             @Override
-            public void beforeCompletion() {
-                called[0] = true;
-            }
+            public void beforeCompletion() {}
 
             @Override
-            public void afterCompletion(int status) {
-                called[1] = true;
-            }
+            public void afterCompletion(int status) {}
         });
         return new Result<>(true);
     }

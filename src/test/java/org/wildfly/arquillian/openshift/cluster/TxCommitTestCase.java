@@ -1,6 +1,7 @@
 package org.wildfly.arquillian.openshift.cluster;
 
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertTrue;
 
 import jakarta.transaction.UserTransaction;
 
@@ -29,7 +30,10 @@ public class TxCommitTestCase extends InClusterEjbAbstractTestCase {
         boolean committed = false;
         try {
             Result<Integer> result = slsb.increment();
-            assertNotNull(result);
+            assertNotNull("EJB call within TX must return a result", result);
+            assertTrue("Increment value must be positive, got: " + result.getValue(),
+                    result.getValue() > 0);
+            assertNotNull("Result must carry the server node identity", result.getNode());
             utx.commit();
             committed = true;
         } finally {
@@ -37,5 +41,6 @@ public class TxCommitTestCase extends InClusterEjbAbstractTestCase {
                 try { utx.rollback(); } catch (Exception ignored) {}
             }
         }
+        assertTrue("TX commit must succeed", committed);
     }
 }

@@ -6,5 +6,5 @@ import org.wildfly.arquillian.openshift.incluster.failover.bean.Result;
 
 @Remote
 public interface SyncCounter {
-    Result<Boolean> invoke(boolean expectCommit);
+    Result<Boolean> invoke();
 }

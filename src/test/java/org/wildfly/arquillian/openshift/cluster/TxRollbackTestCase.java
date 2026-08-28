@@ -1,6 +1,7 @@
 package org.wildfly.arquillian.openshift.cluster;
 
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertTrue;
 
 import jakarta.transaction.UserTransaction;
 
@@ -28,7 +29,10 @@ public class TxRollbackTestCase extends InClusterEjbAbstractTestCase {
         utx.begin();
         try {
             Result<Integer> result = slsb.increment();
-            assertNotNull(result);
+            assertNotNull("EJB call within TX must return a result", result);
+            assertTrue("Increment value must be positive, got: " + result.getValue(),
+                    result.getValue() > 0);
+            assertNotNull("Result must carry the server node identity", result.getNode());
         } finally {
             utx.rollback();
         }

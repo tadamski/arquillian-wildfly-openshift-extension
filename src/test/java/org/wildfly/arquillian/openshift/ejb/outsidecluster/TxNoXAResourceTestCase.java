@@ -33,7 +33,7 @@ public class TxNoXAResourceTestCase extends OutsideClusterEjbAbstractTestCase {
         utx.begin();
         boolean committed = false;
         try {
-            Result<Boolean> result = bean.invoke(true);
+            Result<Boolean> result = bean.invoke();
             assertNotNull("Result should not be null", result);
             utx.commit();
             committed = true;
@@ -51,7 +51,7 @@ public class TxNoXAResourceTestCase extends OutsideClusterEjbAbstractTestCase {
 
         utx.begin();
         try {
-            Result<Boolean> result = bean.invoke(false);
+            Result<Boolean> result = bean.invoke();
             assertNotNull("Result should not be null", result);
         } finally {
             utx.rollback();
