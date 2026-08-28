@@ -468,6 +468,8 @@ public class WildFlyOpenShiftContainer implements DeployableContainer<WildFlyOpe
                     "</extensions>\n" +
                     "    <system-properties>\n" +
                     "        <property name=\"com.arjuna.ats.jta.xaRecoveryNodes\" value=\"*\"/>\n" +
+                    "        <property name=\"com.arjuna.ats.arjuna.recovery.periodicRecoveryPeriod\" value=\"10\"/>\n" +
+                    "        <property name=\"com.arjuna.ats.arjuna.recovery.recoveryBackoffPeriod\" value=\"5\"/>\n" +
                     "    </system-properties>");
         }
         Files.writeString(standaloneXml, xml, StandardCharsets.UTF_8);

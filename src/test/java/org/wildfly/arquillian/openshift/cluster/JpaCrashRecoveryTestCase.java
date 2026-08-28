@@ -84,6 +84,7 @@ public class JpaCrashRecoveryTestCase {
     @After
     public void cleanup() {
         try {
+            KubernetesHelper.scaleStatefulSet(NS, DEPLOYMENT, 2);
             KubernetesHelper.scaleWildFlyServer(NS, DEPLOYMENT, 2);
             KubernetesHelper.waitForStatefulSetReady(NS, DEPLOYMENT, 2, 180_000);
         } catch (Exception ignored) {}
@@ -250,6 +251,80 @@ public class JpaCrashRecoveryTestCase {
                     + " 2PC crash, got barCount=" + barCount,
                     barCount == 1);
         }
+    }
+
+    /**
+     * Cross-pod recovery: crash pod-1 mid-2PC, scale it away, trigger
+     * recovery on pod-0, verify pod-0 recovers pod-1's XA-prepared
+     * PostgreSQL resource from the shared JDBC TX store.
+     * Requires xaRecoveryNodes=* in standalone.xml.
+     */
+    @Test
+    @OperateOnDeployment("client")
+    public void testCrossPodRecovery() throws Exception {
+        CrashRemote pod1Svc = lookupCrashRemoteOnPod(DEPLOYMENT + "-1");
+
+        boolean crashed = false;
+        try {
+            pod1Svc.persistAndCrash("cross-pod-recovery");
+        } catch (Exception e) {
+            crashed = true;
+        }
+        assertTrue("persistAndCrash should cause a communication failure", crashed);
+
+        // Scale down to 1 replica so pod-1 cannot self-recover.
+        // Scale StatefulSet directly for speed, then update the CR so the
+        // operator doesn't fight the change.
+        KubernetesHelper.scaleStatefulSet(NS, DEPLOYMENT, 1);
+        KubernetesHelper.scaleWildFlyServer(NS, DEPLOYMENT, 1);
+        KubernetesHelper.waitForStatefulSetScaledDown(NS, DEPLOYMENT, 1, 120_000);
+
+        // Periodic recovery runs every ~10s (configured via
+        // periodicRecoveryPeriod system property in configureJdbcTxStore).
+        // Poll until pod-0 recovers pod-1's XA-prepared data.
+        CrashRemote pod0Svc = lookupCrashRemoteOnPod(DEPLOYMENT + "-0");
+        int barCount = -1;
+        for (int attempt = 0; attempt < 12; attempt++) {
+            Thread.sleep(10_000);
+            try {
+                barCount = pod0Svc.getBarCount("cross-pod-recovery");
+                if (barCount >= 0) {
+                    break;
+                }
+            } catch (Exception e) {
+                System.out.println("Cross-pod recovery check attempt " + attempt
+                        + ": " + e.getMessage());
+                pod0Svc = lookupCrashRemoteOnPod(DEPLOYMENT + "-0");
+            }
+        }
+
+        assertTrue("Pod-0 must recover pod-1's XA-prepared data from the shared"
+                + " JDBC TX store, got barCount=" + barCount,
+                barCount == 1);
+    }
+
+    private CrashRemote lookupCrashRemoteOnPod(String podName) throws Exception {
+        String podIp = KubernetesHelper.getPodIp(NS, podName);
+
+        AuthenticationConfiguration authConfig = AuthenticationConfiguration.empty()
+                .useName(PRINCIPAL)
+                .usePassword(PASSWORD);
+        AuthenticationContext authContext = AuthenticationContext.empty()
+                .with(MatchRule.ALL, authConfig);
+
+        return authContext.runCallable(() -> {
+            Hashtable<String, String> table = new Hashtable<>();
+            table.put(Context.INITIAL_CONTEXT_FACTORY,
+                    "org.wildfly.naming.client.WildFlyInitialContextFactory");
+            table.put(Context.PROVIDER_URL,
+                    "http://" + podIp + ":8080/wildfly-services");
+            table.put(Context.SECURITY_PRINCIPAL, PRINCIPAL);
+            table.put(Context.SECURITY_CREDENTIALS, PASSWORD);
+
+            InitialContext ic = new InitialContext(table);
+            return (CrashRemote) ic.lookup("java:" + DEPLOYMENT + "/CrashServiceBean!"
+                    + CrashRemote.class.getName());
+        });
     }
 
     private CrashRemote lookupCrashRemote() throws Exception {
