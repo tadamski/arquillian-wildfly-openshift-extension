@@ -1,0 +1,76 @@
+package org.wildfly.arquillian.openshift.cluster;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.fail;
+
+import jakarta.ejb.NoSuchEJBException;
+import jakarta.transaction.UserTransaction;
+
+import org.jboss.arquillian.container.test.api.OperateOnDeployment;
+import org.jboss.arquillian.junit.Arquillian;
+import org.junit.After;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.wildfly.arquillian.openshift.cluster.bean.TimeoutStatefulRemote;
+import org.wildfly.arquillian.openshift.incluster.failover.bean.Result;
+import org.wildfly.arquillian.openshift.profile.InClusterEjbAbstractTestCase;
+
+/**
+ * EJB §4.3.11 + §4.6 lifecycle: "@StatefulTimeout does not apply while the
+ * session bean is in a method invocation or during a transaction."
+ *
+ * TimeoutStatefulBean has @StatefulTimeout(5, SECONDS). Without a TX, the bean
+ * is removed after 5s of idle time (tested by StatefulTimeoutTestCase).
+ *
+ * This test verifies the TX suspension: while a TX is active and the SFSB is
+ * enlisted, the idle timeout must NOT fire — even if > 5s elapse between calls.
+ * After the TX commits, the timeout resumes normally.
+ */
+@RunWith(Arquillian.class)
+public class StatefulTimeoutDuringTxTestCase extends InClusterEjbAbstractTestCase {
+
+    @After
+    public void cleanup() {
+        cleanupTransaction();
+    }
+
+    @Test
+    @OperateOnDeployment("client")
+    public void testTimeoutSuspendedDuringActiveTx() throws Exception {
+        TimeoutStatefulRemote bean = lookupTimeoutStatefulBean();
+        UserTransaction utx = lookupUserTransaction();
+
+        utx.begin();
+        boolean committed = false;
+        try {
+            Result<Integer> r1 = bean.invoke();
+            assertNotNull(r1);
+            assertEquals(Integer.valueOf(1), r1.getValue());
+
+            // Sleep longer than the 5s @StatefulTimeout
+            Thread.sleep(8_000);
+
+            // Bean must still be alive — timeout is suspended during active TX
+            Result<Integer> r2 = bean.invoke();
+            assertNotNull(r2);
+            assertEquals("SFSB must survive past @StatefulTimeout during active TX",
+                    Integer.valueOf(2), r2.getValue());
+
+            utx.commit();
+            committed = true;
+        } finally {
+            if (!committed) cleanupTransaction();
+        }
+
+        // After TX commit, the timeout resumes. Sleep past it.
+        Thread.sleep(8_000);
+
+        try {
+            bean.invoke();
+            fail("Expected NoSuchEJBException — timeout should fire after TX commit");
+        } catch (NoSuchEJBException expected) {
+            // Correct: timeout removed the idle bean after TX completed
+        }
+    }
+}

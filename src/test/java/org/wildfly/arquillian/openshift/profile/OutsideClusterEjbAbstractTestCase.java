@@ -53,6 +53,10 @@ import org.wildfly.arquillian.openshift.cluster.bean.SyncCounterBean;
 import org.wildfly.arquillian.openshift.cluster.bean.TransactionCheckerBean;
 import org.wildfly.arquillian.openshift.cluster.bean.TransactionCheckerRemote;
 import org.wildfly.arquillian.openshift.cluster.bean.TestAppException;
+import org.wildfly.arquillian.openshift.cluster.bean.TxProbeBean;
+import org.wildfly.arquillian.openshift.cluster.bean.TxProbeRemote;
+import org.wildfly.arquillian.openshift.cluster.bean.LockingSingletonBean;
+import org.wildfly.arquillian.openshift.cluster.bean.LockingSingletonRemote;
 import org.wildfly.arquillian.openshift.cluster.bean.TimeoutStatefulBean;
 import org.wildfly.arquillian.openshift.cluster.bean.TimeoutStatefulRemote;
 import org.wildfly.arquillian.openshift.incluster.failover.bean.Incrementor;
@@ -131,6 +135,8 @@ public abstract class OutsideClusterEjbAbstractTestCase {
         jar.addClasses(PassivationRemote.class, PassivationBean.class);
         jar.addClasses(SyncCounter.class, SyncCounterBean.class);
         jar.addClasses(TransactionCheckerRemote.class, TransactionCheckerBean.class);
+        jar.addClasses(TxProbeRemote.class, TxProbeBean.class);
+        jar.addClasses(LockingSingletonRemote.class, LockingSingletonBean.class);
         jar.addClasses(ContextDataEcho.class, ContextDataEchoBean.class,
                 ContextDataInterceptor.class);
         jar.addClasses(BackendEchoRemote.class);
@@ -315,5 +321,17 @@ public abstract class OutsideClusterEjbAbstractTestCase {
         return (TransactionCheckerRemote) createInitialContext().lookup(
                 "java:service/TransactionCheckerBean!"
                 + TransactionCheckerRemote.class.getName());
+    }
+
+    protected TxProbeRemote lookupTxProbe() throws Exception {
+        return (TxProbeRemote) createInitialContext().lookup(
+                "java:service/TxProbeBean!"
+                + TxProbeRemote.class.getName());
+    }
+
+    protected LockingSingletonRemote lookupLockingSingleton() throws Exception {
+        return (LockingSingletonRemote) createInitialContext().lookup(
+                "java:service/LockingSingletonBean!"
+                + LockingSingletonRemote.class.getName());
     }
 }

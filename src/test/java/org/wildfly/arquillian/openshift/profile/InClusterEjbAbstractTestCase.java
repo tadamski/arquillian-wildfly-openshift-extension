@@ -55,6 +55,10 @@ import org.wildfly.arquillian.openshift.cluster.bean.SyncCounterBean;
 import org.wildfly.arquillian.openshift.cluster.bean.TransactionCheckerBean;
 import org.wildfly.arquillian.openshift.cluster.bean.TransactionCheckerRemote;
 import org.wildfly.arquillian.openshift.cluster.bean.TestAppException;
+import org.wildfly.arquillian.openshift.cluster.bean.TxProbeBean;
+import org.wildfly.arquillian.openshift.cluster.bean.TxProbeRemote;
+import org.wildfly.arquillian.openshift.cluster.bean.LockingSingletonBean;
+import org.wildfly.arquillian.openshift.cluster.bean.LockingSingletonRemote;
 import org.wildfly.arquillian.openshift.cluster.bean.TimeoutStatefulBean;
 import org.wildfly.arquillian.openshift.cluster.bean.TimeoutStatefulRemote;
 import org.wildfly.arquillian.openshift.incluster.failover.bean.Incrementor;
@@ -108,6 +112,8 @@ public abstract class InClusterEjbAbstractTestCase {
         war.addClasses(PassivationRemote.class);
         war.addClasses(SyncCounter.class);
         war.addClasses(TransactionCheckerRemote.class);
+        war.addClasses(TxProbeRemote.class);
+        war.addClasses(LockingSingletonRemote.class);
         war.addClasses(ContextDataEcho.class, ContextDataInterceptor.class);
         war.addAsManifestResource("wildfly-config.xml");
         war.addAsManifestResource(new StringAsset(
@@ -145,6 +151,8 @@ public abstract class InClusterEjbAbstractTestCase {
         jar.addClasses(SyncCounter.class, SyncCounterBean.class);
         jar.addClasses(ContextDataEcho.class, ContextDataEchoBean.class, ContextDataInterceptor.class);
         jar.addClasses(TransactionCheckerRemote.class, TransactionCheckerBean.class);
+        jar.addClasses(TxProbeRemote.class, TxProbeBean.class);
+        jar.addClasses(LockingSingletonRemote.class, LockingSingletonBean.class);
         return new WildFlyServerDescriptor(jar)
                 .setReplicas(2)
                 .setPrincipal(PRINCIPAL)
@@ -318,5 +326,17 @@ public abstract class InClusterEjbAbstractTestCase {
         InitialContext ic = createInitialContext("service");
         return (TransactionCheckerRemote) ic.lookup("java:service/TransactionCheckerBean!"
                 + TransactionCheckerRemote.class.getName());
+    }
+
+    protected TxProbeRemote lookupTxProbe() throws Exception {
+        InitialContext ic = createInitialContext("service");
+        return (TxProbeRemote) ic.lookup("java:service/TxProbeBean!"
+                + TxProbeRemote.class.getName());
+    }
+
+    protected LockingSingletonRemote lookupLockingSingleton() throws Exception {
+        InitialContext ic = createInitialContext("service");
+        return (LockingSingletonRemote) ic.lookup("java:service/LockingSingletonBean!"
+                + LockingSingletonRemote.class.getName());
     }
 }
