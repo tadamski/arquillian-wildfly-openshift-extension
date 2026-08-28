@@ -238,6 +238,7 @@ public class WildFlyOpenShiftContainer implements DeployableContainer<WildFlyOpe
             fixHttpClientModule(serverName);
             if (serverDescriptor.getPrincipal() != null && serverDescriptor.getPassword() != null) {
                 configureUsers(serverName, serverDescriptor.getPrincipal(), serverDescriptor.getPassword());
+                configureRecoveryAuthentication(serverName, serverDescriptor.getPrincipal(), serverDescriptor.getPassword());
             }
             if (serverDescriptor.getReplicas() > 1) {
                 configureJGroupsTcpPing(serverName);
@@ -332,6 +333,55 @@ public class WildFlyOpenShiftContainer implements DeployableContainer<WildFlyOpe
         Path mgmtUsers = configDir.resolve("mgmt-users.properties");
         appendProperty(mgmtUsers, principal, mgmtHash);
         log.info("Configured application and management users in " + serverName);
+    }
+
+    /**
+     * Writes a server-level {@code wildfly-config.xml} providing a default outbound identity for the
+     * Elytron authentication client.
+     * <p>
+     * Deployments bundle their own {@code META-INF/wildfly-config.xml}, which supplies credentials for
+     * transaction outflow that runs in the deployment context (e.g. {@code beforeCompletion}). The
+     * Narayana periodic recovery scan, however, runs on a server-global background thread with no
+     * deployment context and no user identity, so {@code AuthenticationContext.captureCurrent()} on that
+     * thread resolves no credentials. As a result {@code HttpRemoteTransactionPeer.recover()} sends an
+     * anonymous request, the secured peer challenges it, and recovery fails with
+     * {@code SecurityException: Authentication failed} on every cycle.
+     * <p>
+     * By writing this file into the server and pointing {@code wildfly.config.url} at it (see
+     * {@link #generateOperatorYaml(WildFlyServerDescriptor)}), the JVM default authentication context
+     * carries the same {@code jta}/{@code jboss} match rule used by the deployment configs, so the
+     * recovery thread can authenticate. The credential matches the configured application user.
+     */
+    private void configureRecoveryAuthentication(String serverName, String principal, String password) throws IOException {
+        Path wildflyConfig = Path.of(serverName, "standalone", "configuration", "wildfly-config.xml");
+        String xml = ""
+                + "<configuration>\n"
+                + "    <authentication-client xmlns=\"urn:elytron:1.0\">\n"
+                + "        <authentication-rules>\n"
+                + "            <rule use-configuration=\"jta\">\n"
+                + "                <match-abstract-type name=\"jta\" authority=\"jboss\"/>\n"
+                + "            </rule>\n"
+                + "            <rule use-configuration=\"jta\">\n"
+                + "                <match-protocol name=\"http\"/>\n"
+                + "            </rule>\n"
+                + "        </authentication-rules>\n"
+                + "        <authentication-configurations>\n"
+                + "            <configuration name=\"jta\">\n"
+                + "                <sasl-mechanism-selector selector=\"DIGEST-MD5\"/>\n"
+                + "                <providers>\n"
+                + "                    <use-service-loader/>\n"
+                + "                </providers>\n"
+                + "                <set-user-name name=\"" + principal + "\"/>\n"
+                + "                <credentials>\n"
+                + "                    <clear-password password=\"" + password + "\"/>\n"
+                + "                </credentials>\n"
+                + "                <set-mechanism-realm name=\"ApplicationRealm\"/>\n"
+                + "            </configuration>\n"
+                + "        </authentication-configurations>\n"
+                + "    </authentication-client>\n"
+                + "</configuration>\n";
+        Files.writeString(wildflyConfig, xml, StandardCharsets.UTF_8);
+        log.info("Configured server-level wildfly-config.xml for transaction recovery authentication in " + serverName);
     }
 
     private void appendProperty(Path file, String key, String value) throws IOException {
@@ -791,6 +841,23 @@ public class WildFlyOpenShiftContainer implements DeployableContainer<WildFlyOpe
             jgroupsHosts.put("name", "JGROUPS_INITIAL_HOSTS");
             jgroupsHosts.put("value", initialHosts.toString());
             envVars.add(jgroupsHosts);
+        }
+        // Point the JVM default Elytron authentication context at the server-level wildfly-config.xml
+        // (written by configureRecoveryAuthentication) so the global Narayana recovery thread has an
+        // outbound identity. Only relevant when the server configures users.
+        if (serverDescriptor.getPrincipal() != null && serverDescriptor.getPassword() != null) {
+            String configUrlOpt = "-Dwildfly.config.url=file:/opt/wildfly/standalone/configuration/wildfly-config.xml";
+            Map<String, String> existing = envVars.stream()
+                    .filter(e -> "JAVA_OPTS_APPEND".equals(e.get("name")))
+                    .findFirst().orElse(null);
+            if (existing != null) {
+                existing.put("value", (existing.get("value") + " " + configUrlOpt).trim());
+            } else {
+                Map<String, String> javaOpts = new HashMap<>();
+                javaOpts.put("name", "JAVA_OPTS_APPEND");
+                javaOpts.put("value", configUrlOpt);
+                envVars.add(javaOpts);
+            }
         }
         if (!envVars.isEmpty()) {
             specMap.put("env", envVars);
