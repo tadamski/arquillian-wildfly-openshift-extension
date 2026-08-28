@@ -459,8 +459,19 @@ public class WildFlyOpenShiftContainer implements DeployableContainer<WildFlyOpe
                 " password=\"${env.POSTGRESQL_PASSWORD}\"/>\n" +
                 "                    </datasource>\n" +
                 "                <drivers>");
+        // Enable cross-node recovery: the orphan filter checks xaRecoveryNodes
+        // to decide whether to recover XA resources created by other nodes.
+        // "*" means recover all nodes' orphaned resources from the shared JDBC store.
+        if (!xml.contains("xaRecoveryNodes")) {
+            xml = xml.replace(
+                    "</extensions>",
+                    "</extensions>\n" +
+                    "    <system-properties>\n" +
+                    "        <property name=\"com.arjuna.ats.jta.xaRecoveryNodes\" value=\"*\"/>\n" +
+                    "    </system-properties>");
+        }
         Files.writeString(standaloneXml, xml, StandardCharsets.UTF_8);
-        log.info("Configured JDBC TX object store with non-JTA TxStoreDS for " + serverName);
+        log.info("Configured JDBC TX object store with non-JTA TxStoreDS and cross-node recovery for " + serverName);
     }
 
     /**
