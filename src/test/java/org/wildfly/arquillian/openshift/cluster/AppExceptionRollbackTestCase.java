@@ -2,7 +2,10 @@ package org.wildfly.arquillian.openshift.cluster;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
+
+import java.util.UUID;
 
 import jakarta.transaction.RollbackException;
 import jakarta.transaction.UserTransaction;
@@ -15,6 +18,7 @@ import org.junit.runner.RunWith;
 import org.wildfly.arquillian.openshift.cluster.bean.AppExceptionThrowerRemote;
 import org.wildfly.arquillian.openshift.cluster.bean.RollbackAppException;
 import org.wildfly.arquillian.openshift.cluster.bean.TestAppException;
+import org.wildfly.arquillian.openshift.cluster.bean.TransactionCheckerRemote;
 import org.wildfly.arquillian.openshift.profile.InClusterEjbAbstractTestCase;
 
 /**
@@ -33,6 +37,10 @@ import org.wildfly.arquillian.openshift.profile.InClusterEjbAbstractTestCase;
  * Both cases must work correctly over an HTTP hop through HAProxy, where the
  * exception must be serialised, transferred, and reconstructed on the client
  * side with its @ApplicationException semantics preserved.
+ *
+ * Server-side TX outcomes are verified via TransactionChecker — the singleton
+ * records Synchronization callbacks so we can confirm the server actually
+ * committed or rolled back.
  *
  * Scenarios:
  *
@@ -54,15 +62,19 @@ public class AppExceptionRollbackTestCase extends InClusterEjbAbstractTestCase {
      * @ApplicationException(rollback=true) must both:
      *   a) Propagate the exception type unwrapped to the client.
      *   b) Mark the TX rollback-only so utx.commit() throws RollbackException.
+     * Server-side: TransactionChecker verifies afterCompletion(ROLLEDBACK).
      */
     @Test
     @OperateOnDeployment("client")
     public void testRollbackTrueExceptionDoomsTransaction() throws Exception {
         AppExceptionThrowerRemote bean = lookupAppExceptionThrower();
+        TransactionCheckerRemote checker = lookupTransactionChecker();
         UserTransaction utx = lookupUserTransaction();
 
+        String txKey = UUID.randomUUID().toString();
         utx.begin();
         try {
+            checker.registerForCurrentTx(txKey);
             bean.throwRollbackAppException();
             fail("Expected RollbackAppException");
         } catch (RollbackAppException e) {
@@ -79,6 +91,14 @@ public class AppExceptionRollbackTestCase extends InClusterEjbAbstractTestCase {
         } finally {
             cleanupTransaction();
         }
+
+        int[] outcome = new int[3];
+        for (int i = 0; i < 20; i++) {
+            outcome = checker.getOutcome(txKey);
+            if (outcome[2] > 0) break;
+        }
+        assertTrue("Server must see afterCompletion(ROLLEDBACK)", outcome[2] >= 1);
+        assertTrue("Server must not see commit", outcome[1] == 0);
     }
 
     // ── 2. rollback=false: exception propagates, TX survives ────────────────
@@ -86,16 +106,20 @@ public class AppExceptionRollbackTestCase extends InClusterEjbAbstractTestCase {
     /**
      * @ApplicationException(rollback=false) (the default) must propagate the
      * exception unwrapped WITHOUT dooming the TX. The client may still commit.
+     * Server-side: TransactionChecker verifies afterCompletion(COMMITTED).
      */
     @Test
     @OperateOnDeployment("client")
     public void testRollbackFalseExceptionLeavesTransactionAlive() throws Exception {
         AppExceptionThrowerRemote bean = lookupAppExceptionThrower();
+        TransactionCheckerRemote checker = lookupTransactionChecker();
         UserTransaction utx = lookupUserTransaction();
 
+        String txKey = UUID.randomUUID().toString();
         utx.begin();
         boolean committed = false;
         try {
+            checker.registerForCurrentTx(txKey);
             try {
                 bean.throwDefaultAppException();
                 fail("Expected TestAppException");
@@ -115,6 +139,15 @@ public class AppExceptionRollbackTestCase extends InClusterEjbAbstractTestCase {
                 cleanupTransaction();
             }
         }
+
+        int[] outcome = new int[3];
+        for (int i = 0; i < 20; i++) {
+            outcome = checker.getOutcome(txKey);
+            if (outcome[1] > 0) break;
+        }
+        assertTrue("Server must see beforeCompletion", outcome[0] >= 1);
+        assertTrue("Server must see afterCompletion(COMMITTED)", outcome[1] >= 1);
+        assertTrue("Server must not see rollback", outcome[2] == 0);
     }
 
     // ── 3. rollback=true exception caught; TX stays doomed ──────────────────
@@ -123,15 +156,20 @@ public class AppExceptionRollbackTestCase extends InClusterEjbAbstractTestCase {
      * After catching a rollback=true exception, additional calls in the same
      * TX may succeed (the bean executes fine) but the TX is permanently doomed.
      * The client cannot rescue it by doing more work — commit must still throw.
+     * Server-side: TransactionChecker verifies afterCompletion(ROLLEDBACK).
      */
     @Test
     @OperateOnDeployment("client")
     public void testTxRemainsDoomedAfterRollbackTrueException() throws Exception {
         AppExceptionThrowerRemote bean = lookupAppExceptionThrower();
+        TransactionCheckerRemote checker = lookupTransactionChecker();
         UserTransaction utx = lookupUserTransaction();
 
+        String txKey = UUID.randomUUID().toString();
         utx.begin();
         try {
+            checker.registerForCurrentTx(txKey);
+
             // First call: marks TX rollback-only and throws
             try {
                 bean.throwRollbackAppException();
@@ -154,5 +192,13 @@ public class AppExceptionRollbackTestCase extends InClusterEjbAbstractTestCase {
         } finally {
             cleanupTransaction();
         }
+
+        int[] outcome = new int[3];
+        for (int i = 0; i < 20; i++) {
+            outcome = checker.getOutcome(txKey);
+            if (outcome[2] > 0) break;
+        }
+        assertTrue("Server must see afterCompletion(ROLLEDBACK)", outcome[2] >= 1);
+        assertTrue("Server must not see commit", outcome[1] == 0);
     }
 }

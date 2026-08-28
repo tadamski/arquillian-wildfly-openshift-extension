@@ -4,6 +4,8 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
+import java.util.UUID;
+
 import jakarta.transaction.UserTransaction;
 
 import org.jboss.arquillian.container.test.api.OperateOnDeployment;
@@ -12,6 +14,7 @@ import org.junit.After;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.wildfly.arquillian.openshift.cluster.bean.RequiresNewCounterRemote;
+import org.wildfly.arquillian.openshift.cluster.bean.TransactionCheckerRemote;
 import org.wildfly.arquillian.openshift.incluster.failover.bean.Result;
 import org.wildfly.arquillian.openshift.profile.InClusterEjbAbstractTestCase;
 
@@ -82,16 +85,21 @@ public class RequiresNewTransactionTestCase extends InClusterEjbAbstractTestCase
      * The container must suspend the outer TX for the duration of the inner
      * call, then resume it.  Both transactions commit independently.
      * The outer TX commit must succeed (it was not tainted by the inner TX).
+     * Server-side: TransactionChecker verifies the outer TX committed.
      */
     @Test
     @OperateOnDeployment("client")
     public void testRequiresNewInsideOuterTxBothCommit() throws Exception {
         RequiresNewCounterRemote bean = lookupRequiresNewCounter();
+        TransactionCheckerRemote checker = lookupTransactionChecker();
         UserTransaction utx = lookupUserTransaction();
 
+        String txKey = UUID.randomUUID().toString();
         utx.begin();
         boolean committed = false;
         try {
+            checker.registerForCurrentTx(txKey);
+
             // Call into REQUIRES_NEW — suspends outer TX, starts inner TX,
             // commits inner TX, resumes outer TX.
             Result<Integer> innerResult = bean.incrementAndCommit();
@@ -110,6 +118,15 @@ public class RequiresNewTransactionTestCase extends InClusterEjbAbstractTestCase
                 try { utx.rollback(); } catch (Exception ignored) {}
             }
         }
+
+        int[] outcome = new int[3];
+        for (int i = 0; i < 20; i++) {
+            outcome = checker.getOutcome(txKey);
+            if (outcome[1] > 0) break;
+        }
+        assertTrue("Outer TX must see beforeCompletion on server", outcome[0] >= 1);
+        assertTrue("Outer TX must see afterCompletion(COMMITTED) on server", outcome[1] >= 1);
+        assertTrue("Outer TX must not see rollback", outcome[2] == 0);
     }
 
     // ── 3. Outer TX commit + inner REQUIRES_NEW rollback ────────────────────
@@ -119,16 +136,22 @@ public class RequiresNewTransactionTestCase extends InClusterEjbAbstractTestCase
      * Per EJB §8.6.3.4 the inner rollback must NOT propagate to the caller's
      * transaction.  The outer TX must remain active and committable after the
      * inner call returns (even though the inner TX rolled back).
+     * Server-side: TransactionChecker verifies the outer TX committed despite
+     * inner rollback.
      */
     @Test
     @OperateOnDeployment("client")
     public void testRequiresNewInnerRollbackDoesNotAffectOuterTx() throws Exception {
         RequiresNewCounterRemote bean = lookupRequiresNewCounter();
+        TransactionCheckerRemote checker = lookupTransactionChecker();
         UserTransaction utx = lookupUserTransaction();
 
+        String txKey = UUID.randomUUID().toString();
         utx.begin();
         boolean committed = false;
         try {
+            checker.registerForCurrentTx(txKey);
+
             // Inner TX is marked rollback-only and rolls back silently.
             Result<Integer> innerResult = bean.incrementAndRollback();
             assertNotNull("Result should be returned even though inner TX rolled back",
@@ -148,6 +171,14 @@ public class RequiresNewTransactionTestCase extends InClusterEjbAbstractTestCase
                 try { utx.rollback(); } catch (Exception ignored) {}
             }
         }
+
+        int[] outcome = new int[3];
+        for (int i = 0; i < 20; i++) {
+            outcome = checker.getOutcome(txKey);
+            if (outcome[1] > 0) break;
+        }
+        assertTrue("Outer TX must commit despite inner rollback", outcome[1] >= 1);
+        assertTrue("Outer TX must not see rollback", outcome[2] == 0);
     }
 
     // ── 4. TX-affinity is preserved around the REQUIRES_NEW call ────────────
@@ -157,16 +188,21 @@ public class RequiresNewTransactionTestCase extends InClusterEjbAbstractTestCase
      * REQUIRES_NEW hop.  The SLSB calls before and after the inner call must
      * all route to the same pod that was selected when the outer TX began —
      * the inner TX's HTTP exchange must not reset the outer TX's affinity cookie.
+     * Server-side: TransactionChecker verifies the outer TX committed.
      */
     @Test
     @OperateOnDeployment("client")
     public void testOuterTxAffinityPreservedAroundRequiresNew() throws Exception {
         RequiresNewCounterRemote bean = lookupRequiresNewCounter();
+        TransactionCheckerRemote checker = lookupTransactionChecker();
         UserTransaction utx = lookupUserTransaction();
 
+        String txKey = UUID.randomUUID().toString();
         utx.begin();
         boolean committed = false;
         try {
+            checker.registerForCurrentTx(txKey);
+
             // First call establishes the outer TX's pod affinity.
             Result<Integer> first = bean.incrementAndCommit();
             assertNotNull(first);
@@ -184,8 +220,6 @@ public class RequiresNewTransactionTestCase extends InClusterEjbAbstractTestCase
             assertNotNull(afterInner);
 
             // The outer TX affinity must not have been displaced by the inner call.
-            // Both pre- and post-REQUIRES_NEW calls in the outer TX should be on
-            // the same node.
             assertEquals(
                     "TX affinity must be preserved across REQUIRES_NEW — outer TX must"
                     + " resume on the same pod",
@@ -198,5 +232,12 @@ public class RequiresNewTransactionTestCase extends InClusterEjbAbstractTestCase
                 try { utx.rollback(); } catch (Exception ignored) {}
             }
         }
+
+        int[] outcome = new int[3];
+        for (int i = 0; i < 20; i++) {
+            outcome = checker.getOutcome(txKey);
+            if (outcome[1] > 0) break;
+        }
+        assertTrue("Outer TX must see afterCompletion(COMMITTED) on server", outcome[1] >= 1);
     }
 }
