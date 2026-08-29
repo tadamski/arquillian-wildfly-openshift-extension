@@ -381,6 +381,72 @@ public class KubernetesHelper {
         return sb.toString();
     }
 
+    public static void redeployArchiveOnPod(String namespace, String deploymentName, String archiveName,
+            String podName, String username, String password) throws Exception {
+        String archiveBase64 = readArchiveFromConfigMap(namespace, deploymentName, archiveName);
+        deployArchiveOnPod(podName, archiveName, archiveBase64, namespace, username, password);
+    }
+
+    public static void redeployArchive(String namespace, String deploymentName, String archiveName,
+            int replicas, String username, String password) throws Exception {
+        String archiveBase64 = readArchiveFromConfigMap(namespace, deploymentName, archiveName);
+        for (int i = 0; i < replicas; i++) {
+            String podName = deploymentName + "-" + i;
+            deployArchiveOnPod(podName, archiveName, archiveBase64, namespace, username, password);
+        }
+    }
+
+    private static void deployArchiveOnPod(String podName, String archiveName, String archiveBase64,
+            String namespace, String username, String password) throws Exception {
+        String podIp = getPodIp(namespace, podName);
+        String deployJson = "{\"operation\":\"composite\",\"address\":[],\"steps\":["
+                + "{\"operation\":\"add\","
+                + "\"address\":[{\"deployment\":\"" + archiveName + "\"}],"
+                + "\"content\":[{\"bytes\":{\"BYTES_VALUE\":\"" + archiveBase64 + "\"}}],"
+                + "\"enabled\":true}"
+                + "]}";
+        for (int attempt = 0; attempt < 10; attempt++) {
+            try {
+                String result = managementQuery(podIp, deployJson, username, password);
+                log.info("Deployed " + archiveName + " on " + podName + ": " + result);
+                return;
+            } catch (Exception e) {
+                if (e.getMessage() != null && e.getMessage().contains("Duplicate resource")) {
+                    log.info(archiveName + " already deployed on " + podName);
+                    return;
+                } else if (e instanceof java.net.ConnectException
+                        || (e.getMessage() != null && (e.getMessage().contains("Connection refused")
+                                || e.getMessage().contains("503")
+                                || e.getMessage().contains("Service Unavailable")))) {
+                    log.info("Management port not ready on " + podName + " (attempt " + attempt + "): " + e.getMessage());
+                    Thread.sleep(5_000);
+                } else {
+                    throw e;
+                }
+            }
+        }
+        throw new RuntimeException("Management port on " + podName + " not reachable after 10 attempts");
+    }
+
+    private static String readArchiveFromConfigMap(String namespace, String deploymentName,
+            String archiveName) throws Exception {
+        String cmName = deploymentName + "-archive";
+        String path = String.format("/api/v1/namespaces/%s/configmaps/%s", namespace, cmName);
+        HttpsURLConnection conn = openConnection("GET", path);
+        if (conn.getResponseCode() != 200) {
+            throw new RuntimeException("Failed to read ConfigMap " + cmName + ": HTTP " + conn.getResponseCode());
+        }
+        String body = readResponseBody(conn);
+        String key = "\"" + archiveName + "\":\"";
+        int start = body.indexOf(key);
+        if (start < 0) {
+            throw new RuntimeException("ConfigMap " + cmName + " does not contain key " + archiveName);
+        }
+        start += key.length();
+        int end = body.indexOf("\"", start);
+        return body.substring(start, end);
+    }
+
     private static String readPlainResponseBody(HttpURLConnection conn) throws Exception {
         try (BufferedReader reader = new BufferedReader(
                 new InputStreamReader(

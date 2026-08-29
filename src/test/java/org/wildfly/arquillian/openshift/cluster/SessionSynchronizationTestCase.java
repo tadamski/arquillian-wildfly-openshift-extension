@@ -48,7 +48,10 @@ public class SessionSynchronizationTestCase extends InClusterEjbAbstractTestCase
     public static WildFlyServerDescriptor service() {
         JavaArchive jar = ShrinkWrap.create(JavaArchive.class, "service.jar");
         jar.addClasses(SessionSyncBeanRemote.class, SessionSyncBean.class, Result.class);
-        return serviceDescriptor(jar);
+        return new WildFlyServerDescriptor(jar)
+                .setReplicas(1)
+                .setPrincipal(PRINCIPAL)
+                .setPassword(PASSWORD);
     }
 
     @After
@@ -69,8 +72,6 @@ public class SessionSynchronizationTestCase extends InClusterEjbAbstractTestCase
     public void testCallbacksOnCommit() throws Exception {
         SessionSyncBeanRemote bean = lookupSessionSyncBean();
         UserTransaction utx = lookupUserTransaction();
-
-        bean.reset();
 
         utx.begin();
         boolean committed = false;
@@ -110,8 +111,6 @@ public class SessionSynchronizationTestCase extends InClusterEjbAbstractTestCase
         SessionSyncBeanRemote bean = lookupSessionSyncBean();
         UserTransaction utx = lookupUserTransaction();
 
-        bean.reset();
-
         utx.begin();
         try {
             bean.doWork();
@@ -123,7 +122,6 @@ public class SessionSynchronizationTestCase extends InClusterEjbAbstractTestCase
         }
 
         // beforeCompletion must NOT have been called on rollback
-        // (give a moment for afterCompletion to propagate back)
         assertTrue("beforeCompletion() must NOT be called on rollback",
                 !bean.wasBeforeCompletionCalled().getValue());
 
@@ -145,7 +143,6 @@ public class SessionSynchronizationTestCase extends InClusterEjbAbstractTestCase
         UserTransaction utx = lookupUserTransaction();
 
         // TX 1: commit
-        bean.reset();
         utx.begin();
         boolean committed = false;
         try {

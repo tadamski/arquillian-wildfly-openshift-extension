@@ -59,17 +59,24 @@ public class DnrCleanupTestCase extends InClusterEjbAbstractTestCase {
                 uniqueBefore.size() >= 2);
 
         System.out.println("Scaling service to 0 replicas");
+        KubernetesHelper.scaleStatefulSet(Constants.OPENSHIFT_NAMESPACE, "service", 0);
         KubernetesHelper.scaleWildFlyServer(Constants.OPENSHIFT_NAMESPACE, "service", 0);
-        KubernetesHelper.waitForStatefulSetScaledDown(Constants.OPENSHIFT_NAMESPACE, "service", 0, 120_000);
+        KubernetesHelper.waitForStatefulSetScaledDown(Constants.OPENSHIFT_NAMESPACE, "service", 0, 180_000);
 
         Thread.sleep(5000);
 
         System.out.println("Scaling service back to 2 replicas");
+        KubernetesHelper.scaleStatefulSet(Constants.OPENSHIFT_NAMESPACE, "service", 2);
         KubernetesHelper.scaleWildFlyServer(Constants.OPENSHIFT_NAMESPACE, "service", 2);
         KubernetesHelper.waitForStatefulSetReady(Constants.OPENSHIFT_NAMESPACE, "service", 2, 180_000);
 
+        System.out.println("Re-deploying archive via management API");
+        KubernetesHelper.redeployArchive(Constants.OPENSHIFT_NAMESPACE, "service", "service.jar",
+                2, PRINCIPAL, PASSWORD);
+        Thread.sleep(3000);
+
         Incrementor beanAfter = null;
-        long lookupDeadline = System.currentTimeMillis() + 60_000;
+        long lookupDeadline = System.currentTimeMillis() + 120_000;
         while (System.currentTimeMillis() < lookupDeadline) {
             try {
                 beanAfter = lookupIncrementor("StatelessIncrementorBean", false);
@@ -81,7 +88,7 @@ public class DnrCleanupTestCase extends InClusterEjbAbstractTestCase {
             }
         }
         if (beanAfter == null) {
-            throw new RuntimeException("EJB lookup failed after cluster restart within 60s");
+            throw new RuntimeException("EJB lookup failed after cluster restart within 120s");
         }
 
         List<String> nodesAfter = new ArrayList<>();

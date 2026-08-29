@@ -200,10 +200,7 @@ public class WildFlyOpenShiftContainer implements DeployableContainer<WildFlyOpe
             if (provisioned && pushedImages.add(serverDescriptor.getServerName())) {
                 installDockerImage(serverDescriptor.getServerName());
             }
-            boolean needsScannerWait = deployWildFlyServer(serverDescriptor);
-            if (needsScannerWait) {
-                Thread.sleep(5000);
-            }
+            deployWildFlyServer(serverDescriptor);
         } catch (Exception e) {
             throw new DeploymentException(e.getMessage(), e);
         }
@@ -442,6 +439,22 @@ public class WildFlyOpenShiftContainer implements DeployableContainer<WildFlyOpe
                     "        <property name=\"com.arjuna.ats.arjuna.recovery.recoveryBackoffPeriod\" value=\"5\"/>\n" +
                     "    </system-properties>");
         }
+        if (!xml.contains("configmap-scanner")) {
+            xml = xml.replace(
+                    "</subsystem><!--end-deployment-scanner-->",
+                    "    <deployment-scanner name=\"configmap-scanner\"" +
+                    " path=\"${env.CONFIGMAP_ARCHIVE_DIR:/tmp/no-configmap-archive}\"" +
+                    " scan-interval=\"5000\"/>\n" +
+                    "            </subsystem><!--end-deployment-scanner-->");
+            if (!xml.contains("end-deployment-scanner")) {
+                xml = xml.replace(
+                        "scan-interval=\"5000\" runtime-failure-causes-rollback=\"${jboss.deployment.scanner.rollback.on.failure:false}\"/>",
+                        "scan-interval=\"5000\" runtime-failure-causes-rollback=\"${jboss.deployment.scanner.rollback.on.failure:false}\"/>\n" +
+                        "                <deployment-scanner name=\"configmap-scanner\"" +
+                        " path=\"${env.CONFIGMAP_ARCHIVE_DIR:/tmp/no-configmap-archive}\"" +
+                        " scan-interval=\"5000\"/>");
+            }
+        }
         Files.writeString(standaloneXml, xml, StandardCharsets.UTF_8);
         log.info("Configured transaction timeout, unique node-identifier, recovery listener, and fast recovery scan for " + serverName);
     }
@@ -532,6 +545,10 @@ public class WildFlyOpenShiftContainer implements DeployableContainer<WildFlyOpe
                 "                        </xa-pool>\n" +
                 "                        <security user-name=\"${env.POSTGRESQL_USER}\"" +
                 " password=\"${env.POSTGRESQL_PASSWORD}\"/>\n" +
+                "                        <recovery>\n" +
+                "                            <recover-credential user-name=\"${env.POSTGRESQL_USER}\"" +
+                " password=\"${env.POSTGRESQL_PASSWORD}\"/>\n" +
+                "                        </recovery>\n" +
                 "                        <validation>\n" +
                 "                            <valid-connection-checker class-name=\"" +
                 "org.jboss.jca.adapters.jdbc.extensions.postgres.PostgreSQLValidConnectionChecker\"/>\n" +
@@ -625,13 +642,12 @@ public class WildFlyOpenShiftContainer implements DeployableContainer<WildFlyOpe
 
     }
 
-    private boolean deployWildFlyServer(WildFlyServerDescriptor serverDescriptor)
+    private void deployWildFlyServer(WildFlyServerDescriptor serverDescriptor)
             throws FileNotFoundException, IOException, InterruptedException, ExecutionException, TimeoutException {
         String deploymentName = serverDescriptor.getDeploymentName();
         String serverName = serverDescriptor.getServerName();
         Path serverHashFile = Path.of("target", "." + deploymentName + ".server-hash");
         generateOperatorYaml(serverDescriptor);
-        boolean anyUploadOccurred = false;
         boolean freshDeployment = false;
         try (OpenShiftClient client = new KubernetesClientBuilder().withConfig(openShiftConfig).build()
                 .adapt(OpenShiftClient.class)) {
@@ -649,6 +665,26 @@ public class WildFlyOpenShiftContainer implements DeployableContainer<WildFlyOpe
             boolean alreadyRunning = !stale && client.pods().inNamespace(OPENSHIFT_NAMESPACE)
                     .withName(deploymentName + "-0").get() != null;
 
+            // Create ConfigMap with archive binary data before pods start,
+            // so it can be mounted as a volume in the StatefulSet
+            String archiveName = serverDescriptor.getArchive().getName();
+            Path localArchive = Path.of("target", archiveName);
+            String cmName = deploymentName + "-archive";
+            if (Files.exists(localArchive) && Files.size(localArchive) < 900_000) {
+                Map<String, String> binaryData = new HashMap<>();
+                binaryData.put(archiveName, java.util.Base64.getEncoder()
+                        .encodeToString(Files.readAllBytes(localArchive)));
+                io.fabric8.kubernetes.api.model.ConfigMap cm = new io.fabric8.kubernetes.api.model.ConfigMapBuilder()
+                        .withNewMetadata()
+                            .withName(cmName)
+                            .withNamespace(OPENSHIFT_NAMESPACE)
+                        .endMetadata()
+                        .withBinaryData(binaryData)
+                        .build();
+                client.configMaps().inNamespace(OPENSHIFT_NAMESPACE).resource(cm).createOrReplace();
+                log.info("Stored " + archiveName + " in ConfigMap " + cmName + " (binaryData)");
+            }
+
             if (alreadyRunning) {
                 log.info("Pods already running for deployment " + deploymentName + " — reusing");
             } else {
@@ -658,7 +694,8 @@ public class WildFlyOpenShiftContainer implements DeployableContainer<WildFlyOpe
                         new FileInputStream(new File(
                                 String.format("target/%s-operator.yaml",
                                         deploymentName))))
-                        .inNamespace(OPENSHIFT_NAMESPACE).create();
+                        .inNamespace(OPENSHIFT_NAMESPACE).createOrReplace();
+
             }
 
             boolean anyPodRecycled = false;
@@ -683,8 +720,6 @@ public class WildFlyOpenShiftContainer implements DeployableContainer<WildFlyOpe
                 Files.writeString(uidFile, currentUid);
 
                 ByteArrayOutputStream baos = new ByteArrayOutputStream();
-                String archiveName = serverDescriptor.getArchive().getName();
-                Path localArchive = Path.of("target", archiveName);
                 String remotePath = "/opt/wildfly/standalone/deployments/" + archiveName;
 
                 boolean needsUpload = true;
@@ -720,7 +755,7 @@ public class WildFlyOpenShiftContainer implements DeployableContainer<WildFlyOpe
                     client.pods().inNamespace(OPENSHIFT_NAMESPACE).withName(podName)
                             .file(remotePath)
                             .upload(localArchive);
-                    anyUploadOccurred = true;
+                    waitForDeploymentScanner(client, podName, archiveName);
                 }
                 if ((serverDescriptor.getPrincipal() != null) && (serverDescriptor.getPassword() != null)
                         && usersConfigured.add(podName)) {
@@ -751,12 +786,45 @@ public class WildFlyOpenShiftContainer implements DeployableContainer<WildFlyOpe
                         .delete();
                 waitForHAProxyReady(client, deploymentName);
             }
+
+            // ConfigMap with archive binaryData is created earlier (before CR creation)
+            // to support volume mounting in the StatefulSet
         }
 
-        deployProxy(deploymentName, serverDescriptor.getReplicas());
+        boolean freshProxy = deployProxy(deploymentName, serverDescriptor.getReplicas());
+        if (freshProxy) {
+            try (OpenShiftClient proxyClient = new KubernetesClientBuilder().withConfig(openShiftConfig).build()
+                    .adapt(OpenShiftClient.class)) {
+                waitForHAProxyReady(proxyClient, deploymentName);
+            }
+        }
         setRouteTimeout(deploymentName);
         Files.writeString(serverHashFile, serverName);
-        return anyUploadOccurred || freshDeployment;
+    }
+
+    private void waitForDeploymentScanner(OpenShiftClient client, String podName, String archiveName)
+            throws InterruptedException {
+        String deployedMarker = "/opt/wildfly/standalone/deployments/" + archiveName + ".deployed";
+        long deadline = System.currentTimeMillis() + 30_000;
+
+        while (System.currentTimeMillis() < deadline) {
+            try {
+                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                try (var exec = client.pods().inNamespace(OPENSHIFT_NAMESPACE).withName(podName)
+                        .writingOutput(out).writingError(out)
+                        .exec("test", "-f", deployedMarker)) {
+                    int exitCode = exec.exitCode().get(10, TimeUnit.SECONDS);
+                    if (exitCode == 0) {
+                        log.info("Deployment " + archiveName + " confirmed on " + podName);
+                        return;
+                    }
+                }
+            } catch (Exception e) {
+                // ignore and retry
+            }
+            Thread.sleep(500);
+        }
+        log.warning("Timed out waiting for " + archiveName + " on " + podName + " (30s) — proceeding");
     }
 
     private void tearDownDeployment(OpenShiftClient client, String deploymentName, int replicas) {
@@ -960,6 +1028,18 @@ public class WildFlyOpenShiftContainer implements DeployableContainer<WildFlyOpe
                 envVars.add(javaOpts);
             }
         }
+        // Mount the archive ConfigMap so the deployment scanner picks it up on every pod (re)start
+        String archiveName = serverDescriptor.getArchive().getName();
+        Path localArchive = Path.of("target", archiveName);
+        if (Files.exists(localArchive) && Files.size(localArchive) < 900_000) {
+            String cmName = deploymentName + "-archive";
+            specMap.put("configMaps", List.of(cmName));
+            Map<String, String> archiveDirEnv = new HashMap<>();
+            archiveDirEnv.put("name", "CONFIGMAP_ARCHIVE_DIR");
+            archiveDirEnv.put("value", "/etc/configmaps/" + cmName);
+            envVars.add(archiveDirEnv);
+        }
+
         if (!envVars.isEmpty()) {
             specMap.put("env", envVars);
         }
@@ -968,13 +1048,13 @@ public class WildFlyOpenShiftContainer implements DeployableContainer<WildFlyOpe
         yaml.dump(data, writer);
     }
 
-    private void deployProxy(String deploymentName, int replicas) throws FileNotFoundException, IOException {
+    private boolean deployProxy(String deploymentName, int replicas) throws FileNotFoundException, IOException {
         try (OpenShiftClient client = new KubernetesClientBuilder().withConfig(openShiftConfig).build()
                 .adapt(OpenShiftClient.class)) {
             if (client.services().inNamespace(OPENSHIFT_NAMESPACE)
                     .withName(deploymentName + "-haproxy").get() != null) {
                 log.info("HAProxy already deployed for " + deploymentName + " — skipping");
-                return;
+                return false;
             }
         }
         generateProxyYaml(deploymentName, replicas);
@@ -982,6 +1062,7 @@ public class WildFlyOpenShiftContainer implements DeployableContainer<WildFlyOpe
         InstallCommand ic = Helm.install(HAPROXY_CHART);
         ic.withName(deploymentName).withValuesFile(Path.of("target", deploymentName + "-proxy.yaml"));
         ic.call();
+        return true;
     }
 
     private void setupPodRbac(OpenShiftClient client) {
@@ -996,6 +1077,11 @@ public class WildFlyOpenShiftContainer implements DeployableContainer<WildFlyOpe
                                 .withApiGroups("")
                                 .withResources("pods")
                                 .withVerbs("get", "list", "delete")
+                                .build(),
+                        new PolicyRuleBuilder()
+                                .withApiGroups("")
+                                .withResources("configmaps")
+                                .withVerbs("get")
                                 .build(),
                         new PolicyRuleBuilder()
                                 .withApiGroups("apps")

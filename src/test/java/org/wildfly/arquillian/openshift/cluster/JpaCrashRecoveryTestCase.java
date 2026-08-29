@@ -120,6 +120,10 @@ public class JpaCrashRecoveryTestCase {
         System.out.println("Waiting for pod to restart after halt...");
         Thread.sleep(2_000);
         KubernetesHelper.waitForStatefulSetReady(NS, DEPLOYMENT, 2, 180_000);
+        Thread.sleep(5_000);
+
+        System.out.println("Re-deploying archive via management API");
+        KubernetesHelper.redeployArchive(NS, DEPLOYMENT, DEPLOYMENT + ".jar", 2, PRINCIPAL, PASSWORD);
         Thread.sleep(3_000);
 
         svc = lookupCrashRemote();
@@ -188,6 +192,10 @@ public class JpaCrashRecoveryTestCase {
 
         Thread.sleep(2_000);
         KubernetesHelper.waitForStatefulSetReady(NS, DEPLOYMENT, 2, 180_000);
+        Thread.sleep(5_000);
+
+        System.out.println("Re-deploying archive via management API");
+        KubernetesHelper.redeployArchive(NS, DEPLOYMENT, DEPLOYMENT + ".jar", 2, PRINCIPAL, PASSWORD);
         Thread.sleep(3_000);
 
         svc = lookupCrashRemote();
@@ -229,6 +237,10 @@ public class JpaCrashRecoveryTestCase {
 
         Thread.sleep(2_000);
         KubernetesHelper.waitForStatefulSetReady(NS, DEPLOYMENT, 2, 180_000);
+        Thread.sleep(5_000);
+
+        System.out.println("Re-deploying archive via management API");
+        KubernetesHelper.redeployArchive(NS, DEPLOYMENT, DEPLOYMENT + ".jar", 2, PRINCIPAL, PASSWORD);
         Thread.sleep(3_000);
 
         svc = lookupCrashRemote();
@@ -277,7 +289,7 @@ public class JpaCrashRecoveryTestCase {
         // operator doesn't fight the change.
         KubernetesHelper.scaleStatefulSet(NS, DEPLOYMENT, 1);
         KubernetesHelper.scaleWildFlyServer(NS, DEPLOYMENT, 1);
-        KubernetesHelper.waitForStatefulSetScaledDown(NS, DEPLOYMENT, 1, 120_000);
+        KubernetesHelper.waitForStatefulSetScaledDown(NS, DEPLOYMENT, 1, 240_000);
 
         // Periodic recovery runs every ~10s (configured via
         // periodicRecoveryPeriod system property in configureJdbcTxStore).

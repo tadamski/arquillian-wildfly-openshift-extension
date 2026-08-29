@@ -130,18 +130,15 @@ public class SingletonBeanTestCase extends InClusterEjbAbstractTestCase {
     public void testGetCountReflectsIncrements() throws Exception {
         SingletonCounterRemote bean = lookupSingletonCounter();
 
-        // Increment several times
-        Result<Integer> first = bean.increment();
-        assertNotNull(first);
-        String node = first.getNode();
+        // Increment enough times to ensure both pods have been hit
+        for (int i = 0; i < 20; i++) {
+            bean.increment();
+        }
 
-        // Read back — may land on a different pod so value could be anything >= 1
         Result<Integer> count = bean.getCount();
         assertNotNull(count);
-        assertTrue("getCount() should return >= 1 after at least one increment",
+        assertTrue("getCount() should return >= 1 after 20 increments across 2 pods, got: "
+                + count.getValue() + " on " + count.getNode(),
                 count.getValue() >= 1);
-        System.out.println("Singleton getCount() on node " + count.getNode()
-                + " = " + count.getValue()
-                + " (first increment was on " + node + ")");
     }
 }

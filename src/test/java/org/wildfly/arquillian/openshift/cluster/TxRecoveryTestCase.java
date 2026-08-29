@@ -171,6 +171,10 @@ public class TxRecoveryTestCase extends InClusterEjbAbstractTestCase {
         KubernetesHelper.waitForPodReady(NS, targetPod, 120_000);
         Thread.sleep(15_000);
 
+        System.out.println("Re-deploying archive on restarted pod");
+        KubernetesHelper.redeployArchiveOnPod(NS, "service", "service.jar", targetPod, PRINCIPAL, PASSWORD);
+        Thread.sleep(3_000);
+
         MandatoryCounter freshMc = lookupMandatoryCounter();
         boolean postRecoveryOk = false;
         String lastError = "no attempts";
@@ -246,8 +250,9 @@ public class TxRecoveryTestCase extends InClusterEjbAbstractTestCase {
         System.out.println("Committed 5 transactions to build TX log history");
 
         System.out.println("Scaling service to 1 replica (removing service-1)");
+        KubernetesHelper.scaleStatefulSet(NS, "service", 1);
         KubernetesHelper.scaleWildFlyServer(NS, "service", 1);
-        KubernetesHelper.waitForStatefulSetScaledDown(NS, "service", 1, 120_000);
+        KubernetesHelper.waitForStatefulSetScaledDown(NS, "service", 1, 180_000);
         Thread.sleep(5000);
 
         String pod0Ip = KubernetesHelper.getPodIp(NS, "service-0");
@@ -263,8 +268,13 @@ public class TxRecoveryTestCase extends InClusterEjbAbstractTestCase {
                 + "by service-0 because each pod has independent storage.");
 
         System.out.println("Scaling back to 2 replicas");
+        KubernetesHelper.scaleStatefulSet(NS, "service", 2);
         KubernetesHelper.scaleWildFlyServer(NS, "service", 2);
         KubernetesHelper.waitForStatefulSetReady(NS, "service", 2, 180_000);
+
+        System.out.println("Re-deploying archive via management API");
+        KubernetesHelper.redeployArchive(NS, "service", "service.jar", 2, PRINCIPAL, PASSWORD);
+        Thread.sleep(3_000);
 
         Incrementor bean = null;
         long deadline = System.currentTimeMillis() + 60_000;

@@ -91,6 +91,7 @@ public class JdbcTxStoreRecoveryTestCase {
             }
         } catch (Exception ignored) {}
         try {
+            KubernetesHelper.scaleStatefulSet(NS, DEPLOYMENT, 2);
             KubernetesHelper.scaleWildFlyServer(NS, DEPLOYMENT, 2);
             KubernetesHelper.waitForStatefulSetReady(NS, DEPLOYMENT, 2, 180_000);
         } catch (Exception ignored) {}
@@ -202,6 +203,11 @@ public class JdbcTxStoreRecoveryTestCase {
                 : "Commit succeeded despite pod kill — 2PC completed before shutdown");
 
         KubernetesHelper.waitForPodReady(NS, DEPLOYMENT + "-0", 120_000);
+        Thread.sleep(5_000);
+
+        System.out.println("Re-deploying archive on restarted pod");
+        KubernetesHelper.redeployArchiveOnPod(NS, DEPLOYMENT, DEPLOYMENT + ".jar",
+                DEPLOYMENT + "-0", PRINCIPAL, PASSWORD);
         Thread.sleep(3_000);
 
         svc = lookupServiceRemote();
@@ -272,9 +278,10 @@ public class JdbcTxStoreRecoveryTestCase {
         System.out.println("Baseline barCount before scale-down: " + baselineCount);
 
         System.out.println("Scaling " + DEPLOYMENT + " to 1 replica");
+        KubernetesHelper.scaleStatefulSet(NS, DEPLOYMENT, 1);
         KubernetesHelper.scaleWildFlyServer(NS, DEPLOYMENT, 1);
-        KubernetesHelper.waitForStatefulSetScaledDown(NS, DEPLOYMENT, 1, 120_000);
-        Thread.sleep(3_000);
+        KubernetesHelper.waitForStatefulSetScaledDown(NS, DEPLOYMENT, 1, 180_000);
+        Thread.sleep(5_000);
 
         svc = lookupServiceRemote();
         boolean singlePodOk = false;
@@ -304,8 +311,13 @@ public class JdbcTxStoreRecoveryTestCase {
                 survivorCount >= baselineCount);
 
         System.out.println("Scaling " + DEPLOYMENT + " back to 2 replicas");
+        KubernetesHelper.scaleStatefulSet(NS, DEPLOYMENT, 2);
         KubernetesHelper.scaleWildFlyServer(NS, DEPLOYMENT, 2);
         KubernetesHelper.waitForStatefulSetReady(NS, DEPLOYMENT, 2, 180_000);
+
+        System.out.println("Re-deploying archive via management API");
+        KubernetesHelper.redeployArchive(NS, DEPLOYMENT, DEPLOYMENT + ".jar", 2, PRINCIPAL, PASSWORD);
+        Thread.sleep(3_000);
 
         svc = lookupServiceRemote();
         boolean bothPodsOk = false;

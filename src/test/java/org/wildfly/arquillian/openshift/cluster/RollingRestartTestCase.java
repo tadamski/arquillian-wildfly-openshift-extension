@@ -87,16 +87,27 @@ public class RollingRestartTestCase extends InClusterEjbAbstractTestCase {
                     + " (retries: " + retries + ")");
 
             KubernetesHelper.waitForPodReady(NS, podName, 120_000);
-            Thread.sleep(5000);
+            KubernetesHelper.redeployArchiveOnPod(NS, "service", "service.jar", podName, PRINCIPAL, PASSWORD);
+            Thread.sleep(3000);
         }
 
-        List<String> nodesAfter = new ArrayList<>();
-        for (int i = 0; i < COUNT; i++) {
-            Result<Integer> result = bean.increment();
-            nodesAfter.add(result.getNode());
-            Thread.sleep(10);
+        Set<String> uniqueAfter = new HashSet<>();
+        long deadline = System.currentTimeMillis() + 60_000;
+        while (System.currentTimeMillis() < deadline) {
+            uniqueAfter.clear();
+            for (int i = 0; i < COUNT; i++) {
+                try {
+                    Result<Integer> result = bean.increment();
+                    uniqueAfter.add(result.getNode());
+                } catch (Exception e) {
+                    System.out.println("Post-restart call failed: " + e.getMessage());
+                }
+                Thread.sleep(10);
+            }
+            if (uniqueAfter.size() >= 2) break;
+            System.out.println("Only saw nodes " + uniqueAfter + ", waiting for second pod...");
+            Thread.sleep(5000);
         }
-        Set<String> uniqueAfter = new HashSet<>(nodesAfter);
         System.out.println("After rolling restart: " + uniqueAfter);
         assertTrue("Expected 2 pods after rolling restart", uniqueAfter.size() >= 2);
     }

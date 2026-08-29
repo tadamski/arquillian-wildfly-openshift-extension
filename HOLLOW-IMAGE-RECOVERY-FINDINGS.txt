@@ -1,0 +1,110 @@
+Hollow Image + TX Recovery Findings (2026-08-29)
+==================================================
+
+Context
+-------
+The testsuite uses hollow images (runtime-only WildFly image, archive deployed
+post-start via deployment scanner). When a pod restarts for any reason, the
+archive on the ephemeral filesystem is lost. A ConfigMap + Management API
+workaround was implemented to redeploy archives after pod restarts.
+
+This workaround fixes tests where the only requirement is that the EJB
+endpoint becomes available again after restart. It does NOT fix tests that
+require Narayana crash recovery with app-level XA resources.
+
+
+Root Cause: Recovery Manager vs. Archive Deployment Race
+--------------------------------------------------------
+When a pod restarts with a hollow image:
+
+  1. WildFly starts with NO application deployed
+  2. Recovery manager does first scan (~5-10s after startup)
+  3. Our ConfigMap+Management API redeploy happens ~8-10s after pod ready
+  4. These race. If recovery scans first (typical), it cannot deserialize
+     app-level XA resource records (e.g. CrashXAResource) from the TX log
+     -> ClassNotFoundException
+  5. The entire TX entry is skipped, including the PostgreSQL XA branch
+  6. Subsequent recovery scans do NOT retry the failed entry
+  7. Data is never committed to PostgreSQL. Recovery is permanently lost.
+
+This affects ANY test that:
+  - Crashes the JVM mid-2PC (Runtime.halt) leaving genuinely in-doubt TXs
+  - Uses app-level XA resources (CrashXAResource) in the TX
+  - Expects Narayana recovery to commit the prepared PostgreSQL branch
+
+
+Test Results After ConfigMap+Management API Redeploy Fix
+--------------------------------------------------------
+GREEN (redeploy workaround sufficient):
+  - DnrCleanupTestCase          -- scale 0/2, no crash recovery needed
+  - RollingRestartTestCase      -- pod delete/restart, no crash recovery
+  - TxRecoveryTestCase          -- pod delete (SIGTERM, graceful 2PC completion)
+  - JdbcTxStoreRecoveryTestCase -- pod delete (SIGTERM, graceful 2PC completion)
+  - SessionSynchronizationTestCase -- 1 replica, no restarts
+  - SingletonBeanTestCase       -- no restarts
+
+BLOCKED (require fat image for crash recovery):
+  - JpaCrashRecoveryTestCase           -- Runtime.halt mid-2PC, CrashXAResource
+  - FileStoreRecoveryLimitationTestCase -- Runtime.halt mid-2PC, CrashXAResource
+    (self-recovery assertion fails; cross-pod negative assertion passes)
+
+
+Key Distinction: SIGTERM vs Runtime.halt
+----------------------------------------
+  SIGTERM (deletePod):
+    WildFly receives shutdown signal, completes in-flight 2PC before exiting.
+    No in-doubt TXs left. No recovery needed. Hollow image + redeploy works.
+
+  Runtime.halt (CrashXAResource):
+    JVM killed instantly mid-commit. TX log has in-doubt entries. Recovery
+    manager MUST deserialize XA resource records to recover. Hollow image
+    breaks this because the app classes aren't available at first scan.
+
+
+Architectural Implications
+--------------------------
+1. Fat image is required for crash recovery with app-level XA resources.
+   This is a stronger statement than "app must survive restart" -- the app
+   must be present BEFORE the recovery manager's first scan.
+
+2. Even with JDBC TX store (shared, cross-pod recovery capable) and fast
+   recovery periods (10s), hollow images break crash recovery.
+
+3. The WildFly Operator could solve this with a "hollow" flag that:
+   - Stores the archive in a ConfigMap/Secret at deploy time
+   - Mounts it into the container or copies it via init container
+   - Ensures the archive is present BEFORE WildFly starts
+   This is desired Future Work, not currently available.
+
+4. For the testsuite: crash recovery tests (JpaCrashRecovery,
+   FileStoreRecoveryLimitation) need fat images. This means either:
+   - Baking the test archive into the Docker image (slow, ~5min per image)
+   - An init container approach (not yet implemented)
+   - Accepting these tests run in a separate, slower test phase
+
+
+Technical Details of the ConfigMap+Management API Workaround
+------------------------------------------------------------
+What was implemented (works for non-crash tests):
+
+  Deploy phase (WildFlyOpenShiftContainer.java):
+    - After uploading archive to pods, store it in a ConfigMap:
+      ConfigMap name: <deploymentName>-archive
+      Data key: <archiveName> (e.g. "service.jar")
+      Value: Base64-encoded archive bytes
+    - Size limit: 900KB (ConfigMap max is 1MB)
+    - RBAC: added "configmaps" GET to pod service account role
+
+  Test phase (KubernetesHelper.java):
+    - redeployArchive(ns, deployment, archive, replicas, user, pass)
+      Reads archive from ConfigMap, deploys to all replicas via Management API
+    - redeployArchiveOnPod(ns, deployment, archive, podName, user, pass)
+      Same but targets a single pod (used after individual pod restart)
+    - deployArchiveOnPod() -- private helper with retry logic for
+      Connection refused (port not listening) and HTTP 503 (server starting)
+    - Management API uses DMR JSON with BYTES_VALUE format:
+      {"BYTES_VALUE": "base64..."} (not plain string)
+    - Digest auth on port 9990
+
+  Each test that restarts pods calls redeployArchive/redeployArchiveOnPod
+  after waitForPodReady/waitForStatefulSetReady + Thread.sleep(5000).

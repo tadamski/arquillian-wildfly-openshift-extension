@@ -64,16 +64,19 @@ public class SessionSyncBean implements SessionSyncBeanRemote, SessionSynchroniz
     }
 
     @Override
+    @TransactionAttribute(TransactionAttributeType.NOT_SUPPORTED)
     public Result<Boolean> wasAfterBeginCalled() {
         return new Result<>(afterBeginCalled);
     }
 
     @Override
+    @TransactionAttribute(TransactionAttributeType.NOT_SUPPORTED)
     public Result<Boolean> wasBeforeCompletionCalled() {
         return new Result<>(beforeCompletionCalled);
     }
 
     @Override
+    @TransactionAttribute(TransactionAttributeType.NOT_SUPPORTED)
     public Result<Integer> getAfterCompletionStatus() {
         return new Result<>(afterCompletionStatus);
     }

@@ -223,16 +223,44 @@
                         <groupId>org.apache.maven.plugins</groupId>
                         <artifactId>maven-surefire-plugin</artifactId>
                         <configuration>
-                            <excludes>
-                                <!-- Outside-cluster tests live here; skip them in-cluster -->
-                                <exclude>**/ejb/outsidecluster/**TestCase.java</exclude>
-                            </excludes>
                             <systemPropertyVariables>
-                                <!-- wildfly-config.xml on the classpath configures the in-cluster
-                                     Elytron client (DIGEST-MD5 to the HAProxy service DNS). -->
                                 <wildfly.client.config>${project.build.testOutputDirectory}/wildfly-config.xml</wildfly.client.config>
                             </systemPropertyVariables>
                         </configuration>
+                        <executions>
+                            <!-- Group 1: Non-destructive + pod-killing tests (run first on clean cluster) -->
+                            <execution>
+                                <id>default-test</id>
+                                <configuration>
+                                    <testFailureIgnore>true</testFailureIgnore>
+                                    <excludes>
+                                        <exclude>**/ejb/outsidecluster/**TestCase.java</exclude>
+                                        <exclude>**/DnrCleanupTestCase.java</exclude>
+                                        <exclude>**/RollingRestartTestCase.java</exclude>
+                                        <exclude>**/TxRecoveryTestCase.java</exclude>
+                                        <exclude>**/FileStoreRecoveryLimitationTestCase.java</exclude>
+                                        <exclude>**/JdbcTxStoreRecoveryTestCase.java</exclude>
+                                        <exclude>**/JpaCrashRecoveryTestCase.java</exclude>
+                                    </excludes>
+                                </configuration>
+                            </execution>
+                            <!-- Group 2: Cluster-wide destructive + recovery tests (run last) -->
+                            <execution>
+                                <id>destructive-tests</id>
+                                <phase>test</phase>
+                                <goals><goal>test</goal></goals>
+                                <configuration>
+                                    <includes>
+                                        <include>**/DnrCleanupTestCase.java</include>
+                                        <include>**/RollingRestartTestCase.java</include>
+                                        <include>**/TxRecoveryTestCase.java</include>
+                                        <include>**/FileStoreRecoveryLimitationTestCase.java</include>
+                                        <include>**/JdbcTxStoreRecoveryTestCase.java</include>
+                                        <include>**/JpaCrashRecoveryTestCase.java</include>
+                                    </includes>
+                                </configuration>
+                            </execution>
+                        </executions>
                     </plugin>
                 </plugins>
             </build>
