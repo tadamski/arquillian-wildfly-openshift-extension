@@ -10,7 +10,10 @@ import org.wildfly.arquillian.openshift.cluster.bean.BackendEchoBean;
 import org.wildfly.arquillian.openshift.cluster.bean.BackendEchoRemote;
 import org.wildfly.arquillian.openshift.cluster.bean.MandatoryCounter;
 import org.wildfly.arquillian.openshift.cluster.bean.MandatoryCounterBean;
+import org.wildfly.arquillian.openshift.incluster.failover.bean.Incrementor;
+import org.wildfly.arquillian.openshift.incluster.failover.bean.IncrementorBean;
 import org.wildfly.arquillian.openshift.incluster.failover.bean.Result;
+import org.wildfly.arquillian.openshift.incluster.failover.bean.StatelessIncrementorBean;
 
 /**
  * Extended profile for cross-deployment tests. Adds a third deployment — backend JAR
@@ -19,6 +22,14 @@ import org.wildfly.arquillian.openshift.incluster.failover.bean.Result;
  */
 @RunWith(Arquillian.class)
 public abstract class CrossDeploymentAbstractTestCase extends InClusterEjbAbstractTestCase {
+
+    @Deployment(name = "service")
+    public static WildFlyServerDescriptor service() {
+        JavaArchive jar = ShrinkWrap.create(JavaArchive.class, "service.jar");
+        jar.addClasses(Incrementor.class, IncrementorBean.class, StatelessIncrementorBean.class, Result.class);
+        jar.addClasses(MandatoryCounter.class, MandatoryCounterBean.class);
+        return serviceDescriptor(jar);
+    }
 
     @Deployment(name = "backend")
     public static WildFlyServerDescriptor backend() {

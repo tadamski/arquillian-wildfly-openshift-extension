@@ -13,6 +13,11 @@ import org.junit.runner.RunWith;
 import org.wildfly.arquillian.openshift.cluster.bean.MandatoryCounter;
 import org.wildfly.arquillian.openshift.incluster.failover.bean.Result;
 import org.wildfly.arquillian.openshift.profile.OutsideClusterEjbAbstractTestCase;
+import org.jboss.arquillian.container.test.api.Deployment;
+import org.jboss.shrinkwrap.api.ShrinkWrap;
+import org.jboss.shrinkwrap.api.spec.JavaArchive;
+import org.wildfly.arquillian.openshift.api.WildFlyServerDescriptor;
+import org.wildfly.arquillian.openshift.cluster.bean.MandatoryCounterBean;
 
 /**
  * Outside-cluster: tests {@code @TransactionAttribute(MANDATORY)} enforcement
@@ -21,6 +26,12 @@ import org.wildfly.arquillian.openshift.profile.OutsideClusterEjbAbstractTestCas
  */
 @RunWith(Arquillian.class)
 public class TxMandatoryEnforcementTestCase extends OutsideClusterEjbAbstractTestCase {
+    @Deployment(name = "service")
+    public static WildFlyServerDescriptor service() {
+        JavaArchive jar = ShrinkWrap.create(JavaArchive.class, "service.jar");
+        jar.addClasses(MandatoryCounter.class, MandatoryCounterBean.class, Result.class);
+        return serviceDescriptor(jar);
+    }
 
     @After
     public void cleanup() {

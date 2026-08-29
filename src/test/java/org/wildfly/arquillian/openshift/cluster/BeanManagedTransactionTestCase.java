@@ -12,6 +12,11 @@ import org.junit.runner.RunWith;
 import org.wildfly.arquillian.openshift.cluster.bean.BmtRemote;
 import org.wildfly.arquillian.openshift.incluster.failover.bean.Result;
 import org.wildfly.arquillian.openshift.profile.InClusterEjbAbstractTestCase;
+import org.jboss.arquillian.container.test.api.Deployment;
+import org.jboss.shrinkwrap.api.ShrinkWrap;
+import org.jboss.shrinkwrap.api.spec.JavaArchive;
+import org.wildfly.arquillian.openshift.api.WildFlyServerDescriptor;
+import org.wildfly.arquillian.openshift.cluster.bean.BmtBean;
 
 /**
  * Tests Bean-Managed Transaction (BMT) lifecycle over EJB-over-HTTP. Verifies that
@@ -20,6 +25,13 @@ import org.wildfly.arquillian.openshift.profile.InClusterEjbAbstractTestCase;
  */
 @RunWith(Arquillian.class)
 public class BeanManagedTransactionTestCase extends InClusterEjbAbstractTestCase {
+
+    @Deployment(name = "service")
+    public static WildFlyServerDescriptor service() {
+        JavaArchive jar = ShrinkWrap.create(JavaArchive.class, "service.jar");
+        jar.addClasses(BmtRemote.class, BmtBean.class, Result.class);
+        return serviceDescriptor(jar);
+    }
 
     @Test
     @OperateOnDeployment("client")

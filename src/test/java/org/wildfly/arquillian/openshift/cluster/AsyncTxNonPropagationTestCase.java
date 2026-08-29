@@ -18,6 +18,11 @@ import org.junit.runner.RunWith;
 import org.wildfly.arquillian.openshift.cluster.bean.TxProbeRemote;
 import org.wildfly.arquillian.openshift.incluster.failover.bean.Result;
 import org.wildfly.arquillian.openshift.profile.InClusterEjbAbstractTestCase;
+import org.jboss.arquillian.container.test.api.Deployment;
+import org.jboss.shrinkwrap.api.ShrinkWrap;
+import org.jboss.shrinkwrap.api.spec.JavaArchive;
+import org.wildfly.arquillian.openshift.api.WildFlyServerDescriptor;
+import org.wildfly.arquillian.openshift.cluster.bean.TxProbeBean;
 
 /**
  * EJB §4.5.3: "The client's transaction context does not propagate with an
@@ -30,6 +35,13 @@ import org.wildfly.arquillian.openshift.profile.InClusterEjbAbstractTestCase;
  */
 @RunWith(Arquillian.class)
 public class AsyncTxNonPropagationTestCase extends InClusterEjbAbstractTestCase {
+
+    @Deployment(name = "service")
+    public static WildFlyServerDescriptor service() {
+        JavaArchive jar = ShrinkWrap.create(JavaArchive.class, "service.jar");
+        jar.addClasses(TxProbeRemote.class, TxProbeBean.class, Result.class);
+        return serviceDescriptor(jar);
+    }
 
     @After
     public void cleanup() {

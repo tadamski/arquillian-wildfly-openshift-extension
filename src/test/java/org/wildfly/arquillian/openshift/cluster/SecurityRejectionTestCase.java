@@ -21,6 +21,13 @@ import org.wildfly.arquillian.openshift.profile.InClusterEjbAbstractTestCase;
 import org.wildfly.security.auth.client.AuthenticationConfiguration;
 import org.wildfly.security.auth.client.AuthenticationContext;
 import org.wildfly.security.auth.client.MatchRule;
+import org.jboss.arquillian.container.test.api.Deployment;
+import org.jboss.shrinkwrap.api.ShrinkWrap;
+import org.jboss.shrinkwrap.api.spec.JavaArchive;
+import org.wildfly.arquillian.openshift.api.WildFlyServerDescriptor;
+import org.wildfly.arquillian.openshift.cluster.bean.SecuredBean;
+import org.wildfly.arquillian.openshift.incluster.http.bean.CallerIdentityBean;
+import org.wildfly.arquillian.openshift.incluster.failover.bean.Result;
 
 /**
  * Tests that @RolesAllowed enforcement is correctly applied over EJB-over-HTTP
@@ -42,6 +49,13 @@ import org.wildfly.security.auth.client.MatchRule;
  */
 @RunWith(Arquillian.class)
 public class SecurityRejectionTestCase extends InClusterEjbAbstractTestCase {
+
+    @Deployment(name = "service")
+    public static WildFlyServerDescriptor service() {
+        JavaArchive jar = ShrinkWrap.create(JavaArchive.class, "service.jar");
+        jar.addClasses(CallerIdentity.class, CallerIdentityBean.class, SecuredBeanRemote.class, SecuredBean.class, Result.class);
+        return serviceDescriptor(jar);
+    }
 
     // ── 1. Baseline: @PermitAll succeeds for alice ───────────────────────────
 

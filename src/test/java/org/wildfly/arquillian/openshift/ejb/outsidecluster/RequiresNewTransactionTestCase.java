@@ -9,6 +9,11 @@ import org.junit.runner.RunWith;
 import org.wildfly.arquillian.openshift.cluster.bean.RequiresNewCounterRemote;
 import org.wildfly.arquillian.openshift.incluster.failover.bean.Result;
 import org.wildfly.arquillian.openshift.profile.OutsideClusterEjbAbstractTestCase;
+import org.jboss.arquillian.container.test.api.Deployment;
+import org.jboss.shrinkwrap.api.ShrinkWrap;
+import org.jboss.shrinkwrap.api.spec.JavaArchive;
+import org.wildfly.arquillian.openshift.api.WildFlyServerDescriptor;
+import org.wildfly.arquillian.openshift.cluster.bean.RequiresNewCounterBean;
 
 /**
  * Outside-cluster: verifies REQUIRES_NEW through the Route creates an independent
@@ -24,6 +29,12 @@ import org.wildfly.arquillian.openshift.profile.OutsideClusterEjbAbstractTestCas
  */
 @RunWith(Arquillian.class)
 public class RequiresNewTransactionTestCase extends OutsideClusterEjbAbstractTestCase {
+    @Deployment(name = "service")
+    public static WildFlyServerDescriptor service() {
+        JavaArchive jar = ShrinkWrap.create(JavaArchive.class, "service.jar");
+        jar.addClasses(RequiresNewCounterRemote.class, RequiresNewCounterBean.class, Result.class);
+        return serviceDescriptor(jar);
+    }
 
     /** REQUIRES_NEW with no outer TX: inner TX commits, result is visible. */
     @Test

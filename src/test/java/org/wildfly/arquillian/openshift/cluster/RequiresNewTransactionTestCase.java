@@ -17,6 +17,12 @@ import org.wildfly.arquillian.openshift.cluster.bean.RequiresNewCounterRemote;
 import org.wildfly.arquillian.openshift.cluster.bean.TransactionCheckerRemote;
 import org.wildfly.arquillian.openshift.incluster.failover.bean.Result;
 import org.wildfly.arquillian.openshift.profile.InClusterEjbAbstractTestCase;
+import org.jboss.arquillian.container.test.api.Deployment;
+import org.jboss.shrinkwrap.api.ShrinkWrap;
+import org.jboss.shrinkwrap.api.spec.JavaArchive;
+import org.wildfly.arquillian.openshift.api.WildFlyServerDescriptor;
+import org.wildfly.arquillian.openshift.cluster.bean.RequiresNewCounterBean;
+import org.wildfly.arquillian.openshift.cluster.bean.TransactionCheckerBean;
 
 /**
  * Tests REQUIRES_NEW transaction semantics over EJB-over-HTTP (EJB §8.6.3.4).
@@ -53,6 +59,13 @@ import org.wildfly.arquillian.openshift.profile.InClusterEjbAbstractTestCase;
  */
 @RunWith(Arquillian.class)
 public class RequiresNewTransactionTestCase extends InClusterEjbAbstractTestCase {
+
+    @Deployment(name = "service")
+    public static WildFlyServerDescriptor service() {
+        JavaArchive jar = ShrinkWrap.create(JavaArchive.class, "service.jar");
+        jar.addClasses(RequiresNewCounterRemote.class, RequiresNewCounterBean.class, TransactionCheckerRemote.class, TransactionCheckerBean.class, Result.class);
+        return serviceDescriptor(jar);
+    }
 
     @After
     public void cleanup() {

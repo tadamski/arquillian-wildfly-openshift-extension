@@ -22,6 +22,13 @@ import org.junit.runner.RunWith;
 import org.wildfly.arquillian.openshift.incluster.failover.bean.Incrementor;
 import org.wildfly.arquillian.openshift.incluster.failover.bean.Result;
 import org.wildfly.arquillian.openshift.profile.InClusterEjbAbstractTestCase;
+import org.jboss.arquillian.container.test.api.Deployment;
+import org.jboss.shrinkwrap.api.ShrinkWrap;
+import org.jboss.shrinkwrap.api.spec.JavaArchive;
+import org.wildfly.arquillian.openshift.api.WildFlyServerDescriptor;
+import org.wildfly.arquillian.openshift.incluster.failover.bean.StatefulIncrementorBean;
+import org.wildfly.arquillian.openshift.incluster.failover.bean.StatelessIncrementorBean;
+import org.wildfly.arquillian.openshift.incluster.failover.bean.IncrementorBean;
 
 /**
  * Tests EJB-over-HTTP under concurrent multi-threaded load. Validates that
@@ -30,6 +37,13 @@ import org.wildfly.arquillian.openshift.profile.InClusterEjbAbstractTestCase;
  */
 @RunWith(Arquillian.class)
 public class ConcurrentInvocationTestCase extends InClusterEjbAbstractTestCase {
+
+    @Deployment(name = "service")
+    public static WildFlyServerDescriptor service() {
+        JavaArchive jar = ShrinkWrap.create(JavaArchive.class, "service.jar");
+        jar.addClasses(Incrementor.class, Result.class, StatefulIncrementorBean.class, IncrementorBean.class, StatelessIncrementorBean.class);
+        return serviceDescriptor(jar);
+    }
 
     private static final int THREADS = 10;
     private static final int CALLS_PER_THREAD = 20;

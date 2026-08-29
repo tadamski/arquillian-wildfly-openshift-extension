@@ -13,6 +13,13 @@ import org.wildfly.arquillian.openshift.cluster.bean.MandatoryCounter;
 import org.wildfly.arquillian.openshift.incluster.failover.bean.Incrementor;
 import org.wildfly.arquillian.openshift.incluster.failover.bean.Result;
 import org.wildfly.arquillian.openshift.profile.InClusterEjbAbstractTestCase;
+import org.jboss.arquillian.container.test.api.Deployment;
+import org.jboss.shrinkwrap.api.ShrinkWrap;
+import org.jboss.shrinkwrap.api.spec.JavaArchive;
+import org.wildfly.arquillian.openshift.api.WildFlyServerDescriptor;
+import org.wildfly.arquillian.openshift.cluster.bean.MandatoryCounterBean;
+import org.wildfly.arquillian.openshift.incluster.failover.bean.StatelessIncrementorBean;
+import org.wildfly.arquillian.openshift.incluster.failover.bean.IncrementorBean;
 
 /**
  * Tests clean TX lifecycle over HTTP. Verifies that commit→rollback→commit cycles
@@ -21,6 +28,13 @@ import org.wildfly.arquillian.openshift.profile.InClusterEjbAbstractTestCase;
  */
 @RunWith(Arquillian.class)
 public class TxCleanLifecycleTestCase extends InClusterEjbAbstractTestCase {
+
+    @Deployment(name = "service")
+    public static WildFlyServerDescriptor service() {
+        JavaArchive jar = ShrinkWrap.create(JavaArchive.class, "service.jar");
+        jar.addClasses(Incrementor.class, Result.class, IncrementorBean.class, StatelessIncrementorBean.class, MandatoryCounter.class, MandatoryCounterBean.class);
+        return serviceDescriptor(jar);
+    }
 
     @After
     public void cleanup() {

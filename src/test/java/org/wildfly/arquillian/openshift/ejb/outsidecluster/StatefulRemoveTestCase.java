@@ -10,6 +10,11 @@ import org.junit.runner.RunWith;
 import org.wildfly.arquillian.openshift.cluster.bean.RemovableRemote;
 import org.wildfly.arquillian.openshift.incluster.failover.bean.Result;
 import org.wildfly.arquillian.openshift.profile.OutsideClusterEjbAbstractTestCase;
+import org.jboss.arquillian.container.test.api.Deployment;
+import org.jboss.shrinkwrap.api.ShrinkWrap;
+import org.jboss.shrinkwrap.api.spec.JavaArchive;
+import org.wildfly.arquillian.openshift.api.WildFlyServerDescriptor;
+import org.wildfly.arquillian.openshift.cluster.bean.RemovableBean;
 
 /**
  * Outside-cluster: tests {@code @Remove} method handling for SFSBs through the Route.
@@ -18,6 +23,12 @@ import org.wildfly.arquillian.openshift.profile.OutsideClusterEjbAbstractTestCas
  */
 @RunWith(Arquillian.class)
 public class StatefulRemoveTestCase extends OutsideClusterEjbAbstractTestCase {
+    @Deployment(name = "service")
+    public static WildFlyServerDescriptor service() {
+        JavaArchive jar = ShrinkWrap.create(JavaArchive.class, "service.jar");
+        jar.addClasses(RemovableRemote.class, RemovableBean.class, Result.class);
+        return serviceDescriptor(jar);
+    }
 
     @Test
     public void testRemoveDestroysBean() throws Exception {

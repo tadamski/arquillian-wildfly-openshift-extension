@@ -24,6 +24,13 @@ import org.wildfly.arquillian.openshift.profile.InClusterEjbAbstractTestCase;
 import org.wildfly.security.auth.client.AuthenticationConfiguration;
 import org.wildfly.security.auth.client.AuthenticationContext;
 import org.wildfly.security.auth.client.MatchRule;
+import org.jboss.arquillian.container.test.api.Deployment;
+import org.jboss.shrinkwrap.api.ShrinkWrap;
+import org.jboss.shrinkwrap.api.spec.JavaArchive;
+import org.wildfly.arquillian.openshift.api.WildFlyServerDescriptor;
+import org.wildfly.arquillian.openshift.incluster.failover.bean.StatefulIncrementorBean;
+import org.wildfly.arquillian.openshift.incluster.failover.bean.StatelessIncrementorBean;
+import org.wildfly.arquillian.openshift.incluster.failover.bean.IncrementorBean;
 
 /**
  * Tests EJB invocation through direct pod DNS names, bypassing HAProxy.
@@ -33,6 +40,13 @@ import org.wildfly.security.auth.client.MatchRule;
  */
 @RunWith(Arquillian.class)
 public class ObfuscatedRouteTestCase extends InClusterEjbAbstractTestCase {
+
+    @Deployment(name = "service")
+    public static WildFlyServerDescriptor service() {
+        JavaArchive jar = ShrinkWrap.create(JavaArchive.class, "service.jar");
+        jar.addClasses(Incrementor.class, Result.class, StatefulIncrementorBean.class, IncrementorBean.class, StatelessIncrementorBean.class);
+        return serviceDescriptor(jar);
+    }
 
     private static final int COUNT = 20;
 

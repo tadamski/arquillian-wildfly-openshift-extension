@@ -10,6 +10,12 @@ import org.wildfly.arquillian.openshift.cluster.bean.AppExceptionThrowerRemote;
 import org.wildfly.arquillian.openshift.cluster.bean.RollbackAppException;
 import org.wildfly.arquillian.openshift.cluster.bean.TestAppException;
 import org.wildfly.arquillian.openshift.profile.OutsideClusterEjbAbstractTestCase;
+import org.jboss.arquillian.container.test.api.Deployment;
+import org.jboss.shrinkwrap.api.ShrinkWrap;
+import org.jboss.shrinkwrap.api.spec.JavaArchive;
+import org.wildfly.arquillian.openshift.api.WildFlyServerDescriptor;
+import org.wildfly.arquillian.openshift.cluster.bean.AppExceptionThrowerBean;
+import org.wildfly.arquillian.openshift.incluster.failover.bean.Result;
 
 /**
  * Outside-cluster: verifies @ApplicationException exception types are preserved
@@ -26,6 +32,13 @@ import org.wildfly.arquillian.openshift.profile.OutsideClusterEjbAbstractTestCas
  */
 @RunWith(Arquillian.class)
 public class AppExceptionRollbackTestCase extends OutsideClusterEjbAbstractTestCase {
+    @Deployment(name = "service")
+    public static WildFlyServerDescriptor service() {
+        JavaArchive jar = ShrinkWrap.create(JavaArchive.class, "service.jar");
+        jar.addClasses(AppExceptionThrowerRemote.class, AppExceptionThrowerBean.class,
+                RollbackAppException.class, TestAppException.class, Result.class);
+        return serviceDescriptor(jar);
+    }
 
     @Test
     public void testRollbackAppExceptionPropagatesToClient() throws Exception {

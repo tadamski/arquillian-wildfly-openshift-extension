@@ -14,6 +14,12 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.wildfly.arquillian.openshift.cluster.bean.SessionSyncBeanRemote;
 import org.wildfly.arquillian.openshift.profile.InClusterEjbAbstractTestCase;
+import org.jboss.arquillian.container.test.api.Deployment;
+import org.jboss.shrinkwrap.api.ShrinkWrap;
+import org.jboss.shrinkwrap.api.spec.JavaArchive;
+import org.wildfly.arquillian.openshift.api.WildFlyServerDescriptor;
+import org.wildfly.arquillian.openshift.cluster.bean.SessionSyncBean;
+import org.wildfly.arquillian.openshift.incluster.failover.bean.Result;
 
 /**
  * Tests SessionSynchronization callback delivery on a clustered SFSB
@@ -37,6 +43,13 @@ import org.wildfly.arquillian.openshift.profile.InClusterEjbAbstractTestCase;
  */
 @RunWith(Arquillian.class)
 public class SessionSynchronizationTestCase extends InClusterEjbAbstractTestCase {
+
+    @Deployment(name = "service")
+    public static WildFlyServerDescriptor service() {
+        JavaArchive jar = ShrinkWrap.create(JavaArchive.class, "service.jar");
+        jar.addClasses(SessionSyncBeanRemote.class, SessionSyncBean.class, Result.class);
+        return serviceDescriptor(jar);
+    }
 
     @After
     public void cleanup() {

@@ -13,6 +13,13 @@ import org.wildfly.arquillian.openshift.incluster.failover.bean.Result;
 import org.wildfly.arquillian.openshift.profile.OutsideClusterEjbAbstractTestCase;
 
 import static org.junit.Assert.assertNotNull;
+import org.jboss.arquillian.container.test.api.Deployment;
+import org.jboss.shrinkwrap.api.ShrinkWrap;
+import org.jboss.shrinkwrap.api.spec.JavaArchive;
+import org.wildfly.arquillian.openshift.api.WildFlyServerDescriptor;
+import org.wildfly.arquillian.openshift.incluster.failover.bean.SlowStatefulIncrementorBean;
+import org.wildfly.arquillian.openshift.incluster.failover.bean.StatelessIncrementorBean;
+import org.wildfly.arquillian.openshift.incluster.failover.bean.IncrementorBean;
 
 /**
  * Outside-cluster: tests {@code EJBClient.setInvocationTimeout()} through the Route.
@@ -21,6 +28,13 @@ import static org.junit.Assert.assertNotNull;
  */
 @RunWith(Arquillian.class)
 public class InvocationTimeoutTestCase extends OutsideClusterEjbAbstractTestCase {
+    @Deployment(name = "service")
+    public static WildFlyServerDescriptor service() {
+        JavaArchive jar = ShrinkWrap.create(JavaArchive.class, "service.jar");
+        jar.addClasses(Incrementor.class, Result.class,
+                SlowStatefulIncrementorBean.class, IncrementorBean.class, StatelessIncrementorBean.class);
+        return serviceDescriptor(jar);
+    }
 
     @Test
     public void testInvocationTimeout() throws Exception {

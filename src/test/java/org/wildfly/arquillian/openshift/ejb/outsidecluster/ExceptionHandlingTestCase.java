@@ -12,6 +12,11 @@ import org.junit.runner.RunWith;
 import org.wildfly.arquillian.openshift.cluster.bean.ExceptionThrower;
 import org.wildfly.arquillian.openshift.cluster.bean.TestAppException;
 import org.wildfly.arquillian.openshift.profile.OutsideClusterEjbAbstractTestCase;
+import org.jboss.arquillian.container.test.api.Deployment;
+import org.jboss.shrinkwrap.api.ShrinkWrap;
+import org.jboss.shrinkwrap.api.spec.JavaArchive;
+import org.wildfly.arquillian.openshift.api.WildFlyServerDescriptor;
+import org.wildfly.arquillian.openshift.cluster.bean.ExceptionBean;
 
 /**
  * Outside-cluster: tests EJB exception handling through the Route.
@@ -20,6 +25,12 @@ import org.wildfly.arquillian.openshift.profile.OutsideClusterEjbAbstractTestCas
  */
 @RunWith(Arquillian.class)
 public class ExceptionHandlingTestCase extends OutsideClusterEjbAbstractTestCase {
+    @Deployment(name = "service")
+    public static WildFlyServerDescriptor service() {
+        JavaArchive jar = ShrinkWrap.create(JavaArchive.class, "service.jar");
+        jar.addClasses(ExceptionThrower.class, ExceptionBean.class, TestAppException.class);
+        return serviceDescriptor(jar);
+    }
 
     @Test
     public void testSystemExceptionWrappedInEjbException() throws Exception {

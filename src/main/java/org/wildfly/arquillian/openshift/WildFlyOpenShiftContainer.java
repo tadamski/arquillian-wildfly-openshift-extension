@@ -27,7 +27,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -93,6 +95,13 @@ import org.apache.maven.repository.internal.MavenRepositorySystemUtils;
 public class WildFlyOpenShiftContainer implements DeployableContainer<WildFlyOpenShiftArquillianConfiguration> {
 
     private static final Logger log = Logger.getLogger(WildFlyOpenShiftContainer.class.getName());
+
+    private static final Set<String> pushedImages = ConcurrentHashMap.newKeySet();
+    private static final Set<String> usersConfigured = ConcurrentHashMap.newKeySet();
+    private static final Set<String> executorDeployed = ConcurrentHashMap.newKeySet();
+    private static final Set<String> routeTimeoutSet = ConcurrentHashMap.newKeySet();
+    private static final Set<String> yamlGenerated = ConcurrentHashMap.newKeySet();
+    private static volatile boolean rbacConfigured = false;
 
     private final GalleonBuilder galleonBuilder;
     private final DockerClientConfig dockerClientConfig;
@@ -188,22 +197,11 @@ public class WildFlyOpenShiftContainer implements DeployableContainer<WildFlyOpe
             java.nio.file.Files.copy(input,
                     new File("target/" + archive.getName()).toPath(),
                     StandardCopyOption.REPLACE_EXISTING);
-            Path bakedArchive = Path.of(serverDescriptor.getServerName(),
-                    "standalone", "deployments", archive.getName());
-            boolean archiveChanged = !Files.exists(bakedArchive)
-                    || !computeContentHash(Path.of("target", archive.getName()))
-                            .equals(computeContentHash(bakedArchive));
-            if (archiveChanged) {
-                Files.copy(Path.of("target", archive.getName()), bakedArchive,
-                        StandardCopyOption.REPLACE_EXISTING);
-            }
-            if (provisioned || archiveChanged) {
+            if (provisioned && pushedImages.add(serverDescriptor.getServerName())) {
                 installDockerImage(serverDescriptor.getServerName());
             }
             deployWildFlyServer(serverDescriptor);
-            // FIXME
-            // wait for deployments - proper callback would be great
-            Thread.sleep(3000);
+            Thread.sleep(5000);
         } catch (Exception e) {
             throw new DeploymentException(e.getMessage(), e);
         }
@@ -704,7 +702,8 @@ public class WildFlyOpenShiftContainer implements DeployableContainer<WildFlyOpe
                             .file(remotePath)
                             .upload(localArchive);
                 }
-                if ((serverDescriptor.getPrincipal() != null) && (serverDescriptor.getPassword() != null)) {
+                if ((serverDescriptor.getPrincipal() != null) && (serverDescriptor.getPassword() != null)
+                        && usersConfigured.add(podName)) {
                     log.info("Adding application user for pod " + podName);
                     try (var execWatch = client.pods().inNamespace(OPENSHIFT_NAMESPACE).withName(podName)
                             .writingOutput(baos).writingError(baos)
@@ -781,6 +780,9 @@ public class WildFlyOpenShiftContainer implements DeployableContainer<WildFlyOpe
     }
 
     private void setRouteTimeout(String deploymentName) {
+        if (!routeTimeoutSet.add(deploymentName)) {
+            return;
+        }
         try (OpenShiftClient client = new KubernetesClientBuilder().withConfig(openShiftConfig).build()
                 .adapt(OpenShiftClient.class)) {
             String routeName = deploymentName + "-route";
@@ -830,6 +832,10 @@ public class WildFlyOpenShiftContainer implements DeployableContainer<WildFlyOpe
 
     public void deployArquillianTestExecutor(String deploymentName, String archiveName, int replicas)
             throws IOException {
+        if (!executorDeployed.add(deploymentName)) {
+            log.info("Test executor already deployed for " + deploymentName + " — skipping");
+            return;
+        }
         WebArchive serviceArchive = ShrinkWrap.create(WebArchive.class, "arquillian-test-executor.war");
         serviceArchive.addClass(TestExecutorApplication.class);
         serviceArchive.addClass(TestExecutorEndpoint.class);
@@ -852,19 +858,19 @@ public class WildFlyOpenShiftContainer implements DeployableContainer<WildFlyOpe
     }
 
     private static String computeContentHash(Path archivePath) throws Exception {
-        java.security.MessageDigest md = java.security.MessageDigest.getInstance("MD5");
+        TreeMap<String, byte[]> entries = new TreeMap<>();
         try (java.util.zip.ZipInputStream zis = new java.util.zip.ZipInputStream(Files.newInputStream(archivePath))) {
             java.util.zip.ZipEntry entry;
             while ((entry = zis.getNextEntry()) != null) {
-                md.update(entry.getName().getBytes(StandardCharsets.UTF_8));
                 if (!entry.isDirectory()) {
-                    byte[] buf = new byte[8192];
-                    int n;
-                    while ((n = zis.read(buf)) != -1) {
-                        md.update(buf, 0, n);
-                    }
+                    entries.put(entry.getName(), zis.readAllBytes());
                 }
             }
+        }
+        java.security.MessageDigest md = java.security.MessageDigest.getInstance("MD5");
+        for (var e : entries.entrySet()) {
+            md.update(e.getKey().getBytes(StandardCharsets.UTF_8));
+            md.update(e.getValue());
         }
         StringBuilder sb = new StringBuilder();
         for (byte b : md.digest()) {
@@ -890,6 +896,9 @@ public class WildFlyOpenShiftContainer implements DeployableContainer<WildFlyOpe
     private void generateOperatorYaml(WildFlyServerDescriptor serverDescriptor)
             throws FileNotFoundException, IOException {
         String deploymentName = serverDescriptor.getDeploymentName();
+        if (!yamlGenerated.add(deploymentName)) {
+            return;
+        }
         log.info("Generating WildFlyServer Yaml for deployment " + deploymentName);
 
         Map<String, Object> data = yaml.load(new FileInputStream("operator-template.yaml"));
@@ -955,6 +964,9 @@ public class WildFlyOpenShiftContainer implements DeployableContainer<WildFlyOpe
     }
 
     private void setupPodRbac(OpenShiftClient client) {
+        if (rbacConfigured) {
+            return;
+        }
         String roleName = "test-pod-manager";
         Role role = new RoleBuilder()
                 .withNewMetadata().withName(roleName).withNamespace(OPENSHIFT_NAMESPACE).endMetadata()
@@ -984,6 +996,7 @@ public class WildFlyOpenShiftContainer implements DeployableContainer<WildFlyOpe
                 .build();
         client.rbac().roleBindings().inNamespace(OPENSHIFT_NAMESPACE).createOrReplace(binding);
         log.info("Created RBAC role and binding for pod management in namespace " + OPENSHIFT_NAMESPACE);
+        rbacConfigured = true;
     }
 
     @SuppressWarnings("unchecked")

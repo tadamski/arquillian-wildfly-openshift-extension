@@ -11,6 +11,12 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.wildfly.arquillian.openshift.cluster.bean.SessionSyncBeanRemote;
 import org.wildfly.arquillian.openshift.profile.OutsideClusterEjbAbstractTestCase;
+import org.jboss.arquillian.container.test.api.Deployment;
+import org.jboss.shrinkwrap.api.ShrinkWrap;
+import org.jboss.shrinkwrap.api.spec.JavaArchive;
+import org.wildfly.arquillian.openshift.api.WildFlyServerDescriptor;
+import org.wildfly.arquillian.openshift.cluster.bean.SessionSyncBean;
+import org.wildfly.arquillian.openshift.incluster.failover.bean.Result;
 
 /**
  * Outside-cluster: verifies SessionSynchronization callbacks fire correctly for
@@ -30,6 +36,12 @@ import org.wildfly.arquillian.openshift.profile.OutsideClusterEjbAbstractTestCas
  */
 @RunWith(Arquillian.class)
 public class OutsideClusterSessionSynchronizationTestCase extends OutsideClusterEjbAbstractTestCase {
+    @Deployment(name = "service")
+    public static WildFlyServerDescriptor service() {
+        JavaArchive jar = ShrinkWrap.create(JavaArchive.class, "service.jar");
+        jar.addClasses(SessionSyncBeanRemote.class, SessionSyncBean.class, Result.class);
+        return serviceDescriptor(jar);
+    }
 
     /**
      * Commit path: the three callbacks must fire in order for a CMT TX that commits.

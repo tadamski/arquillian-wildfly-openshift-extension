@@ -11,6 +11,11 @@ import org.wildfly.arquillian.openshift.profile.OutsideClusterEjbAbstractTestCas
 import org.wildfly.security.auth.client.AuthenticationConfiguration;
 import org.wildfly.security.auth.client.AuthenticationContext;
 import org.wildfly.security.auth.client.MatchRule;
+import org.jboss.arquillian.container.test.api.Deployment;
+import org.jboss.shrinkwrap.api.ShrinkWrap;
+import org.jboss.shrinkwrap.api.spec.JavaArchive;
+import org.wildfly.arquillian.openshift.api.WildFlyServerDescriptor;
+import org.wildfly.arquillian.openshift.incluster.http.bean.CallerIdentityBean;
 
 /**
  * Outside-cluster: tests that the security principal is correctly propagated
@@ -19,6 +24,12 @@ import org.wildfly.security.auth.client.MatchRule;
  */
 @RunWith(Arquillian.class)
 public class CallerPrincipalPropagationTestCase extends OutsideClusterEjbAbstractTestCase {
+    @Deployment(name = "service")
+    public static WildFlyServerDescriptor service() {
+        JavaArchive jar = ShrinkWrap.create(JavaArchive.class, "service.jar");
+        jar.addClasses(CallerIdentity.class, CallerIdentityBean.class);
+        return serviceDescriptor(jar);
+    }
 
     @Test
     public void testCallerPrincipalPropagation() throws Exception {

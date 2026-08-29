@@ -20,6 +20,13 @@ import org.wildfly.arquillian.openshift.cluster.bean.MandatoryCounter;
 import org.wildfly.arquillian.openshift.profile.InClusterEjbAbstractTestCase;
 
 import jakarta.transaction.UserTransaction;
+import org.jboss.arquillian.container.test.api.Deployment;
+import org.jboss.shrinkwrap.api.ShrinkWrap;
+import org.jboss.shrinkwrap.api.spec.JavaArchive;
+import org.wildfly.arquillian.openshift.api.WildFlyServerDescriptor;
+import org.wildfly.arquillian.openshift.cluster.bean.MandatoryCounterBean;
+import org.wildfly.arquillian.openshift.incluster.failover.bean.StatelessIncrementorBean;
+import org.wildfly.arquillian.openshift.incluster.failover.bean.IncrementorBean;
 
 /**
  * Tests transaction recovery behavior with StatefulSet pods. Verifies that
@@ -30,6 +37,13 @@ import jakarta.transaction.UserTransaction;
  */
 @RunWith(Arquillian.class)
 public class TxRecoveryTestCase extends InClusterEjbAbstractTestCase {
+
+    @Deployment(name = "service")
+    public static WildFlyServerDescriptor service() {
+        JavaArchive jar = ShrinkWrap.create(JavaArchive.class, "service.jar");
+        jar.addClasses(Incrementor.class, Result.class, IncrementorBean.class, StatelessIncrementorBean.class, MandatoryCounter.class, MandatoryCounterBean.class);
+        return serviceDescriptor(jar);
+    }
 
     private static final String NS = Constants.OPENSHIFT_NAMESPACE;
 

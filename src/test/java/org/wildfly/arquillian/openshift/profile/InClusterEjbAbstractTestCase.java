@@ -17,69 +17,43 @@ import org.junit.runner.RunWith;
 import org.wildfly.arquillian.openshift.api.Constants;
 import org.wildfly.arquillian.openshift.api.WildFlyServerDescriptor;
 import org.jboss.shrinkwrap.api.asset.StringAsset;
-import org.wildfly.arquillian.openshift.cluster.bean.BackendEchoRemote;
-import org.wildfly.arquillian.openshift.cluster.bean.AsyncEchoBean;
-import org.wildfly.arquillian.openshift.cluster.bean.AsyncEchoRemote;
-import org.wildfly.arquillian.openshift.cluster.bean.BmtBean;
-import org.wildfly.arquillian.openshift.cluster.bean.BmtRemote;
-import org.wildfly.arquillian.openshift.cluster.bean.ExceptionBean;
-import org.wildfly.arquillian.openshift.cluster.bean.ExceptionThrower;
-import org.wildfly.arquillian.openshift.cluster.bean.ForwardingBean;
-import org.wildfly.arquillian.openshift.cluster.bean.ForwardingRemote;
-import org.wildfly.arquillian.openshift.cluster.bean.PassivationBean;
-import org.wildfly.arquillian.openshift.cluster.bean.PassivationRemote;
-import org.wildfly.arquillian.openshift.cluster.bean.MandatoryCounter;
-import org.wildfly.arquillian.openshift.cluster.bean.MandatoryCounterBean;
-import org.wildfly.arquillian.openshift.cluster.bean.RemovableBean;
-import org.wildfly.arquillian.openshift.cluster.bean.RemovableRemote;
-import org.wildfly.arquillian.openshift.cluster.bean.ContextDataEcho;
-import org.wildfly.arquillian.openshift.cluster.bean.ContextDataEchoBean;
-import org.wildfly.arquillian.openshift.cluster.bean.ContextDataInterceptor;
-import org.wildfly.arquillian.openshift.cluster.bean.AppExceptionThrowerBean;
 import org.wildfly.arquillian.openshift.cluster.bean.AppExceptionThrowerRemote;
-import org.wildfly.arquillian.openshift.cluster.bean.NeverTxBean;
+import org.wildfly.arquillian.openshift.cluster.bean.AsyncEchoRemote;
+import org.wildfly.arquillian.openshift.cluster.bean.BackendEchoRemote;
+import org.wildfly.arquillian.openshift.cluster.bean.BmtRemote;
+import org.wildfly.arquillian.openshift.cluster.bean.ContextDataEcho;
+import org.wildfly.arquillian.openshift.cluster.bean.ContextDataInterceptor;
+import org.wildfly.arquillian.openshift.cluster.bean.ExceptionThrower;
+import org.wildfly.arquillian.openshift.cluster.bean.ForwardingRemote;
+import org.wildfly.arquillian.openshift.cluster.bean.LockingSingletonRemote;
+import org.wildfly.arquillian.openshift.cluster.bean.MandatoryCounter;
 import org.wildfly.arquillian.openshift.cluster.bean.NeverTxBeanRemote;
-import org.wildfly.arquillian.openshift.cluster.bean.SecuredBean;
-import org.wildfly.arquillian.openshift.cluster.bean.SecuredBeanRemote;
-import org.wildfly.arquillian.openshift.cluster.bean.SessionSyncBean;
-import org.wildfly.arquillian.openshift.cluster.bean.SessionSyncBeanRemote;
-import org.wildfly.arquillian.openshift.cluster.bean.SingletonCounterBean;
-import org.wildfly.arquillian.openshift.cluster.bean.SingletonCounterRemote;
-import org.wildfly.arquillian.openshift.cluster.bean.RequiresNewCounterBean;
+import org.wildfly.arquillian.openshift.cluster.bean.PassivationRemote;
+import org.wildfly.arquillian.openshift.cluster.bean.RemovableRemote;
 import org.wildfly.arquillian.openshift.cluster.bean.RequiresNewCounterRemote;
 import org.wildfly.arquillian.openshift.cluster.bean.RollbackAppException;
-import org.wildfly.arquillian.openshift.cluster.bean.RollbackMarkerBean;
 import org.wildfly.arquillian.openshift.cluster.bean.RollbackMarkerRemote;
+import org.wildfly.arquillian.openshift.cluster.bean.SecuredBeanRemote;
+import org.wildfly.arquillian.openshift.cluster.bean.SessionSyncBeanRemote;
+import org.wildfly.arquillian.openshift.cluster.bean.SingletonCounterRemote;
 import org.wildfly.arquillian.openshift.cluster.bean.SyncCounter;
-import org.wildfly.arquillian.openshift.cluster.bean.SyncCounterBean;
-import org.wildfly.arquillian.openshift.cluster.bean.TransactionCheckerBean;
-import org.wildfly.arquillian.openshift.cluster.bean.TransactionCheckerRemote;
 import org.wildfly.arquillian.openshift.cluster.bean.TestAppException;
-import org.wildfly.arquillian.openshift.cluster.bean.TxProbeBean;
-import org.wildfly.arquillian.openshift.cluster.bean.TxProbeRemote;
-import org.wildfly.arquillian.openshift.cluster.bean.LockingSingletonBean;
-import org.wildfly.arquillian.openshift.cluster.bean.LockingSingletonRemote;
-import org.wildfly.arquillian.openshift.cluster.bean.TimeoutStatefulBean;
 import org.wildfly.arquillian.openshift.cluster.bean.TimeoutStatefulRemote;
+import org.wildfly.arquillian.openshift.cluster.bean.TransactionCheckerRemote;
+import org.wildfly.arquillian.openshift.cluster.bean.TxProbeRemote;
 import org.wildfly.arquillian.openshift.incluster.failover.bean.Incrementor;
-import org.wildfly.arquillian.openshift.incluster.failover.bean.IncrementorBean;
-import org.wildfly.arquillian.openshift.incluster.failover.bean.PassivationDisabledStatefulIncrementorBean;
 import org.wildfly.arquillian.openshift.incluster.failover.bean.Result;
-import org.wildfly.arquillian.openshift.incluster.failover.bean.SlowStatefulIncrementorBean;
-import org.wildfly.arquillian.openshift.incluster.failover.bean.StatefulIncrementorBean;
-import org.wildfly.arquillian.openshift.incluster.failover.bean.StatelessIncrementorBean;
 import org.wildfly.arquillian.openshift.incluster.http.bean.CallerIdentity;
-import org.wildfly.arquillian.openshift.incluster.http.bean.CallerIdentityBean;
-import org.wildfly.arquillian.openshift.incluster.stateful.StatefulBean;
 import org.wildfly.arquillian.openshift.incluster.stateful.StatefulRemote;
 import org.wildfly.security.auth.client.AuthenticationConfiguration;
 import org.wildfly.security.auth.client.AuthenticationContext;
 import org.wildfly.security.auth.client.MatchRule;
 
 /**
- * Base profile for in-cluster EJB-over-HTTP tests. Defines two deployments: a client
- * WAR (test executor) and a service JAR (all EJB beans, 2 replicas). Provides JNDI
- * lookup helpers for all bean types. Most cluster/ and failover/ tests extend this.
+ * Base profile for in-cluster EJB-over-HTTP tests. Defines the client WAR deployment
+ * (test executor). Each concrete test class provides its own {@code @Deployment(name = "service")}
+ * with only the beans it needs. Provides JNDI lookup helpers and a
+ * {@link #serviceDescriptor(JavaArchive)} factory for the shared WildFlyServerDescriptor config.
  */
 @RunWith(Arquillian.class)
 public abstract class InClusterEjbAbstractTestCase {
@@ -125,34 +99,7 @@ public abstract class InClusterEjbAbstractTestCase {
         return war;
     }
 
-    @Deployment(name = "service")
-    public static WildFlyServerDescriptor service() {
-        JavaArchive jar = ShrinkWrap.create(JavaArchive.class, "service.jar");
-        jar.addClasses(Incrementor.class, IncrementorBean.class, Result.class,
-                StatefulIncrementorBean.class, StatelessIncrementorBean.class,
-                SlowStatefulIncrementorBean.class, PassivationDisabledStatefulIncrementorBean.class);
-        jar.addClasses(CallerIdentity.class, CallerIdentityBean.class);
-        jar.addClasses(StatefulBean.class, StatefulRemote.class);
-        jar.addClasses(MandatoryCounter.class, MandatoryCounterBean.class);
-        jar.addClasses(RequiresNewCounterRemote.class, RequiresNewCounterBean.class);
-        jar.addClasses(RollbackMarkerRemote.class, RollbackMarkerBean.class);
-        jar.addClasses(AppExceptionThrowerRemote.class, AppExceptionThrowerBean.class, RollbackAppException.class);
-        jar.addClasses(NeverTxBeanRemote.class, NeverTxBean.class);
-        jar.addClasses(SecuredBeanRemote.class, SecuredBean.class);
-        jar.addClasses(SingletonCounterRemote.class, SingletonCounterBean.class);
-        jar.addClasses(SessionSyncBeanRemote.class, SessionSyncBean.class);
-        jar.addClasses(BmtRemote.class, BmtBean.class);
-        jar.addClasses(TimeoutStatefulRemote.class, TimeoutStatefulBean.class);
-        jar.addClasses(RemovableRemote.class, RemovableBean.class);
-        jar.addClasses(ExceptionThrower.class, ExceptionBean.class, TestAppException.class);
-        jar.addClasses(AsyncEchoRemote.class, AsyncEchoBean.class);
-        jar.addClasses(ForwardingRemote.class, ForwardingBean.class);
-        jar.addClasses(PassivationRemote.class, PassivationBean.class);
-        jar.addClasses(SyncCounter.class, SyncCounterBean.class);
-        jar.addClasses(ContextDataEcho.class, ContextDataEchoBean.class, ContextDataInterceptor.class);
-        jar.addClasses(TransactionCheckerRemote.class, TransactionCheckerBean.class);
-        jar.addClasses(TxProbeRemote.class, TxProbeBean.class);
-        jar.addClasses(LockingSingletonRemote.class, LockingSingletonBean.class);
+    protected static WildFlyServerDescriptor serviceDescriptor(JavaArchive jar) {
         return new WildFlyServerDescriptor(jar)
                 .setReplicas(2)
                 .setPrincipal(PRINCIPAL)

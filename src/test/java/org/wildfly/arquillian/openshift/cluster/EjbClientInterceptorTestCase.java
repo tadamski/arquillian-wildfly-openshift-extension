@@ -11,6 +11,11 @@ import org.wildfly.arquillian.openshift.cluster.bean.ContextDataEcho;
 import org.wildfly.arquillian.openshift.cluster.bean.ContextDataInterceptor;
 import org.wildfly.arquillian.openshift.incluster.failover.bean.Result;
 import org.wildfly.arquillian.openshift.profile.InClusterEjbAbstractTestCase;
+import org.jboss.arquillian.container.test.api.Deployment;
+import org.jboss.shrinkwrap.api.ShrinkWrap;
+import org.jboss.shrinkwrap.api.spec.JavaArchive;
+import org.wildfly.arquillian.openshift.api.WildFlyServerDescriptor;
+import org.wildfly.arquillian.openshift.cluster.bean.ContextDataEchoBean;
 
 /**
  * Tests client-side EJBClientInterceptor context data propagation over HTTP transport.
@@ -20,6 +25,13 @@ import org.wildfly.arquillian.openshift.profile.InClusterEjbAbstractTestCase;
  */
 @RunWith(Arquillian.class)
 public class EjbClientInterceptorTestCase extends InClusterEjbAbstractTestCase {
+
+    @Deployment(name = "service")
+    public static WildFlyServerDescriptor service() {
+        JavaArchive jar = ShrinkWrap.create(JavaArchive.class, "service.jar");
+        jar.addClasses(ContextDataEcho.class, ContextDataEchoBean.class, ContextDataInterceptor.class, Result.class);
+        return serviceDescriptor(jar);
+    }
 
     @Test
     @OperateOnDeployment("client")
