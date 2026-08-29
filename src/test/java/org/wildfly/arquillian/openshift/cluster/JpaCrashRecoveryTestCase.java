@@ -118,9 +118,9 @@ public class JpaCrashRecoveryTestCase {
         assertTrue("persistAndCrash should cause a communication failure", crashed);
 
         System.out.println("Waiting for pod to restart after halt...");
-        Thread.sleep(5_000);
+        Thread.sleep(2_000);
         KubernetesHelper.waitForStatefulSetReady(NS, DEPLOYMENT, 2, 180_000);
-        Thread.sleep(10_000);
+        Thread.sleep(3_000);
 
         svc = lookupCrashRemote();
         int barCount = -1;
@@ -132,10 +132,10 @@ public class JpaCrashRecoveryTestCase {
                 }
             } catch (Exception e) {
                 System.out.println("getBarCount retry " + attempt + ": " + e.getMessage());
-                Thread.sleep(10_000);
+                Thread.sleep(5_000);
                 svc = lookupCrashRemote();
             }
-            Thread.sleep(10_000);
+            Thread.sleep(5_000);
         }
 
         assertTrue("JPA data should be recovered after 2PC crash, got barCount=" + barCount,
@@ -186,9 +186,9 @@ public class JpaCrashRecoveryTestCase {
         }
         assertTrue("persistAndCrashOnPrepare should cause a communication failure", crashed);
 
-        Thread.sleep(5_000);
+        Thread.sleep(2_000);
         KubernetesHelper.waitForStatefulSetReady(NS, DEPLOYMENT, 2, 180_000);
-        Thread.sleep(10_000);
+        Thread.sleep(3_000);
 
         svc = lookupCrashRemote();
         int barCount = -1;
@@ -197,7 +197,7 @@ public class JpaCrashRecoveryTestCase {
                 barCount = svc.getBarCount("prepare-crash");
                 break;
             } catch (Exception e) {
-                Thread.sleep(10_000);
+                Thread.sleep(5_000);
                 svc = lookupCrashRemote();
             }
         }
@@ -227,9 +227,9 @@ public class JpaCrashRecoveryTestCase {
         }
         assertTrue("persistMultipleAndCrash should cause a communication failure", crashed);
 
-        Thread.sleep(5_000);
+        Thread.sleep(2_000);
         KubernetesHelper.waitForStatefulSetReady(NS, DEPLOYMENT, 2, 180_000);
-        Thread.sleep(10_000);
+        Thread.sleep(3_000);
 
         svc = lookupCrashRemote();
         for (String name : names) {
@@ -241,10 +241,10 @@ public class JpaCrashRecoveryTestCase {
                         break;
                     }
                 } catch (Exception e) {
-                    Thread.sleep(10_000);
+                    Thread.sleep(5_000);
                     svc = lookupCrashRemote();
                 }
-                Thread.sleep(10_000);
+                Thread.sleep(5_000);
             }
 
             assertTrue("Entity '" + name + "' should be recovered after multi-entity"
@@ -284,8 +284,8 @@ public class JpaCrashRecoveryTestCase {
         // Poll until pod-0 recovers pod-1's XA-prepared data.
         CrashRemote pod0Svc = lookupCrashRemoteOnPod(DEPLOYMENT + "-0");
         int barCount = -1;
-        for (int attempt = 0; attempt < 12; attempt++) {
-            Thread.sleep(10_000);
+        for (int attempt = 0; attempt < 20; attempt++) {
+            Thread.sleep(5_000);
             try {
                 barCount = pod0Svc.getBarCount("cross-pod-recovery");
                 if (barCount >= 0) {

@@ -202,7 +202,7 @@ public class JdbcTxStoreRecoveryTestCase {
                 : "Commit succeeded despite pod kill — 2PC completed before shutdown");
 
         KubernetesHelper.waitForPodReady(NS, DEPLOYMENT + "-0", 120_000);
-        Thread.sleep(15_000);
+        Thread.sleep(3_000);
 
         svc = lookupServiceRemote();
         boolean postRecoveryOk = false;
@@ -274,7 +274,7 @@ public class JdbcTxStoreRecoveryTestCase {
         System.out.println("Scaling " + DEPLOYMENT + " to 1 replica");
         KubernetesHelper.scaleWildFlyServer(NS, DEPLOYMENT, 1);
         KubernetesHelper.waitForStatefulSetScaledDown(NS, DEPLOYMENT, 1, 120_000);
-        Thread.sleep(10_000);
+        Thread.sleep(3_000);
 
         svc = lookupServiceRemote();
         boolean singlePodOk = false;

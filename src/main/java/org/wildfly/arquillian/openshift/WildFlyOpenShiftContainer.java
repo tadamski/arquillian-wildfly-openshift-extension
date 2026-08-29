@@ -200,8 +200,10 @@ public class WildFlyOpenShiftContainer implements DeployableContainer<WildFlyOpe
             if (provisioned && pushedImages.add(serverDescriptor.getServerName())) {
                 installDockerImage(serverDescriptor.getServerName());
             }
-            deployWildFlyServer(serverDescriptor);
-            Thread.sleep(5000);
+            boolean needsScannerWait = deployWildFlyServer(serverDescriptor);
+            if (needsScannerWait) {
+                Thread.sleep(5000);
+            }
         } catch (Exception e) {
             throw new DeploymentException(e.getMessage(), e);
         }
@@ -431,8 +433,17 @@ public class WildFlyOpenShiftContainer implements DeployableContainer<WildFlyOpe
         xml = xml.replace(
                 "transactions-recovery-graceful-shutdown=\"ignore\"",
                 "recovery-listener=\"true\"");
+        if (!xml.contains("periodicRecoveryPeriod")) {
+            xml = xml.replace(
+                    "</extensions>",
+                    "</extensions>\n" +
+                    "    <system-properties>\n" +
+                    "        <property name=\"com.arjuna.ats.arjuna.recovery.periodicRecoveryPeriod\" value=\"10\"/>\n" +
+                    "        <property name=\"com.arjuna.ats.arjuna.recovery.recoveryBackoffPeriod\" value=\"5\"/>\n" +
+                    "    </system-properties>");
+        }
         Files.writeString(standaloneXml, xml, StandardCharsets.UTF_8);
-        log.info("Configured transaction timeout, unique node-identifier, and recovery listener for " + serverName);
+        log.info("Configured transaction timeout, unique node-identifier, recovery listener, and fast recovery scan for " + serverName);
     }
 
     private void configureJdbcTxStore(String serverName) throws IOException {
@@ -461,14 +472,19 @@ public class WildFlyOpenShiftContainer implements DeployableContainer<WildFlyOpe
         // to decide whether to recover XA resources created by other nodes.
         // "*" means recover all nodes' orphaned resources from the shared JDBC store.
         if (!xml.contains("xaRecoveryNodes")) {
-            xml = xml.replace(
-                    "</extensions>",
-                    "</extensions>\n" +
-                    "    <system-properties>\n" +
-                    "        <property name=\"com.arjuna.ats.jta.xaRecoveryNodes\" value=\"*\"/>\n" +
-                    "        <property name=\"com.arjuna.ats.arjuna.recovery.periodicRecoveryPeriod\" value=\"10\"/>\n" +
-                    "        <property name=\"com.arjuna.ats.arjuna.recovery.recoveryBackoffPeriod\" value=\"5\"/>\n" +
-                    "    </system-properties>");
+            if (xml.contains("<system-properties>")) {
+                xml = xml.replace(
+                        "</system-properties>",
+                        "        <property name=\"com.arjuna.ats.jta.xaRecoveryNodes\" value=\"*\"/>\n" +
+                        "    </system-properties>");
+            } else {
+                xml = xml.replace(
+                        "</extensions>",
+                        "</extensions>\n" +
+                        "    <system-properties>\n" +
+                        "        <property name=\"com.arjuna.ats.jta.xaRecoveryNodes\" value=\"*\"/>\n" +
+                        "    </system-properties>");
+            }
         }
         Files.writeString(standaloneXml, xml, StandardCharsets.UTF_8);
         log.info("Configured JDBC TX object store with non-JTA TxStoreDS and cross-node recovery for " + serverName);
@@ -609,12 +625,14 @@ public class WildFlyOpenShiftContainer implements DeployableContainer<WildFlyOpe
 
     }
 
-    private void deployWildFlyServer(WildFlyServerDescriptor serverDescriptor)
+    private boolean deployWildFlyServer(WildFlyServerDescriptor serverDescriptor)
             throws FileNotFoundException, IOException, InterruptedException, ExecutionException, TimeoutException {
         String deploymentName = serverDescriptor.getDeploymentName();
         String serverName = serverDescriptor.getServerName();
         Path serverHashFile = Path.of("target", "." + deploymentName + ".server-hash");
         generateOperatorYaml(serverDescriptor);
+        boolean anyUploadOccurred = false;
+        boolean freshDeployment = false;
         try (OpenShiftClient client = new KubernetesClientBuilder().withConfig(openShiftConfig).build()
                 .adapt(OpenShiftClient.class)) {
             setupPodRbac(client);
@@ -634,6 +652,7 @@ public class WildFlyOpenShiftContainer implements DeployableContainer<WildFlyOpe
             if (alreadyRunning) {
                 log.info("Pods already running for deployment " + deploymentName + " — reusing");
             } else {
+                freshDeployment = true;
                 log.info("Deploying WildFlyServer for deployment " + deploymentName);
                 client.load(
                         new FileInputStream(new File(
@@ -701,6 +720,7 @@ public class WildFlyOpenShiftContainer implements DeployableContainer<WildFlyOpe
                     client.pods().inNamespace(OPENSHIFT_NAMESPACE).withName(podName)
                             .file(remotePath)
                             .upload(localArchive);
+                    anyUploadOccurred = true;
                 }
                 if ((serverDescriptor.getPrincipal() != null) && (serverDescriptor.getPassword() != null)
                         && usersConfigured.add(podName)) {
@@ -736,6 +756,7 @@ public class WildFlyOpenShiftContainer implements DeployableContainer<WildFlyOpe
         deployProxy(deploymentName, serverDescriptor.getReplicas());
         setRouteTimeout(deploymentName);
         Files.writeString(serverHashFile, serverName);
+        return anyUploadOccurred || freshDeployment;
     }
 
     private void tearDownDeployment(OpenShiftClient client, String deploymentName, int replicas) {

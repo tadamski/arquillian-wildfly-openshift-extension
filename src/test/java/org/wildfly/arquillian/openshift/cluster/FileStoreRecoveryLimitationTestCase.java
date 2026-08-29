@@ -112,8 +112,8 @@ public class FileStoreRecoveryLimitationTestCase {
         // Generous timeout: the operator may need to reconcile the crashed pod
         // before processing the scale-down.
         KubernetesHelper.scaleWildFlyServer(NS, DEPLOYMENT, 1);
-        KubernetesHelper.waitForStatefulSetScaledDown(NS, DEPLOYMENT, 1, 300_000);
-        Thread.sleep(10_000);
+        KubernetesHelper.waitForStatefulSetScaledDown(NS, DEPLOYMENT, 1, 120_000);
+        Thread.sleep(3_000);
 
         // Pod-0 cannot access PVC-1's TX log. The data should NOT be recovered.
         CrashRemote pod0Svc = lookupCrashRemoteOnPod(DEPLOYMENT + "-0");
@@ -123,7 +123,7 @@ public class FileStoreRecoveryLimitationTestCase {
                 barCount = pod0Svc.getBarCount("filestore-orphan");
                 break;
             } catch (Exception e) {
-                Thread.sleep(5_000);
+                Thread.sleep(3_000);
                 pod0Svc = lookupCrashRemoteOnPod(DEPLOYMENT + "-0");
             }
         }
@@ -136,7 +136,7 @@ public class FileStoreRecoveryLimitationTestCase {
         // Scale back to 2 — pod-1 restarts with PVC-1 and should recover its own TX
         KubernetesHelper.scaleWildFlyServer(NS, DEPLOYMENT, 2);
         KubernetesHelper.waitForStatefulSetReady(NS, DEPLOYMENT, 2, 180_000);
-        Thread.sleep(15_000);
+        Thread.sleep(3_000);
 
         // Verify recovery via pod-0: both pods share the same PostgreSQL.
         // We read from pod-0 because pod-1's recovery manager is stuck in a
@@ -152,10 +152,10 @@ public class FileStoreRecoveryLimitationTestCase {
                     break;
                 }
             } catch (Exception e) {
-                Thread.sleep(10_000);
+                Thread.sleep(5_000);
                 pod0Svc = lookupCrashRemoteOnPod(DEPLOYMENT + "-0");
             }
-            Thread.sleep(10_000);
+            Thread.sleep(5_000);
         }
 
         assertTrue("File-based store: pod-1 SHOULD recover its own TX after restart"
