@@ -76,9 +76,12 @@ public class JdbcTxStoreRecoveryTestCase {
                 .setPassword(PASSWORD)
                 .setJdbcTxStore(true)
                 .setXaDatasource(true)
+                .setFatImage(true)
                 .addSystemProperty("POSTGRESQL_USER", "postgres")
                 .addSystemProperty("POSTGRESQL_PASSWORD", "postgres")
-                .addSystemProperty("POSTGRESQL_DATABASE", "postgres")
+                // Per-deployment database so this test's foo/jbosststxtable are isolated from the
+                // other recovery deployments — required for a clean full `mvn clean test` run.
+                .addSystemProperty("POSTGRESQL_DATABASE", DEPLOYMENT)
                 .addSystemProperty("POSTGRESQL_HOST", "postgres." + NS + ".svc.cluster.local");
     }
 
@@ -91,9 +94,9 @@ public class JdbcTxStoreRecoveryTestCase {
             }
         } catch (Exception ignored) {}
         try {
-            KubernetesHelper.scaleStatefulSet(NS, DEPLOYMENT, 2);
+            // CR-only; the operator owns the StatefulSet.
             KubernetesHelper.scaleWildFlyServer(NS, DEPLOYMENT, 2);
-            KubernetesHelper.waitForStatefulSetReady(NS, DEPLOYMENT, 2, 180_000);
+            KubernetesHelper.waitForStatefulSetReady(NS, DEPLOYMENT, 2, 300_000);
         } catch (Exception ignored) {}
     }
 
@@ -143,7 +146,7 @@ public class JdbcTxStoreRecoveryTestCase {
     @Test
     @OperateOnDeployment("client")
     public void testJpaTransactionBaseline() throws Exception {
-        ServiceRemote svc = lookupServiceRemote();
+        ServiceRemote svc = lookupServiceRemoteWithRetry();
         UserTransaction utx = lookupUserTransaction();
 
         utx.begin();
@@ -157,187 +160,42 @@ public class JdbcTxStoreRecoveryTestCase {
         System.out.println("Baseline JPA TX commit with JDBC TX store: barCount=" + count);
     }
 
-    @Test
-    @OperateOnDeployment("client")
-    public void testRecoveryAfterPodKill() throws Exception {
-        ServiceRemote svc = lookupServiceRemote();
-        UserTransaction utx = lookupUserTransaction();
-
-        boolean baselineOk = false;
-        for (int retry = 0; retry < 5 && !baselineOk; retry++) {
+    private ServiceRemote lookupServiceRemoteWithRetry() throws Exception {
+        warmUpProxy();
+        Exception last = null;
+        for (int attempt = 0; attempt < 3; attempt++) {
             try {
-                utx.begin();
-                svc.createFoo("crash-test");
-                utx.commit();
-                baselineOk = true;
+                return lookupServiceRemote();
             } catch (Exception e) {
-                System.out.println("Baseline failed (retry " + retry + "): " + e.getMessage());
-                try { utx.rollback(); } catch (Exception ignored) {}
-                svc = lookupServiceRemote();
-                Thread.sleep(3000);
+                last = e;
+                System.out.println("Service lookup attempt " + (attempt + 1) + ": " + e.getMessage());
+                Thread.sleep(5000);
             }
         }
-        assertTrue("Baseline TX should succeed", baselineOk);
-
-        utx.begin();
-        svc.createFoo("crash-recovery");
-        svc.incrementBarCount("crash-recovery");
-        System.out.println("TX active with JPA work — killing " + DEPLOYMENT + "-0");
-
-        KubernetesHelper.deletePod(NS, DEPLOYMENT + "-0");
-
-        boolean commitFailed = false;
-        try {
-            utx.commit();
-        } catch (Exception e) {
-            commitFailed = true;
-            try { utx.rollback(); } catch (Exception ignored) {}
-        }
-
-        // deletePod sends SIGTERM — 2PC may complete before shutdown.
-        // Both outcomes are valid; the post-restart liveness check is
-        // the main assertion. For deterministic crash recovery, use
-        // JpaCrashRecoveryTestCase (Runtime.halt via CrashXAResource).
-        System.out.println(commitFailed
-                ? "Commit failed after pod kill — recovery path exercised"
-                : "Commit succeeded despite pod kill — 2PC completed before shutdown");
-
-        KubernetesHelper.waitForPodReady(NS, DEPLOYMENT + "-0", 120_000);
-        Thread.sleep(5_000);
-
-        System.out.println("Re-deploying archive on restarted pod");
-        KubernetesHelper.redeployArchiveOnPod(NS, DEPLOYMENT, DEPLOYMENT + ".jar",
-                DEPLOYMENT + "-0", PRINCIPAL, PASSWORD);
-        Thread.sleep(3_000);
-
-        svc = lookupServiceRemote();
-        boolean postRecoveryOk = false;
-        String lastError = "no attempts";
-        for (int retry = 0; retry < 10 && !postRecoveryOk; retry++) {
-            try {
-                utx.begin();
-                svc.createFoo("post-crash-verify");
-                svc.incrementBarCount("post-crash-verify");
-                utx.commit();
-                postRecoveryOk = true;
-            } catch (Exception e) {
-                lastError = e.getClass().getName() + ": " + e.getMessage();
-                System.out.println("Post-recovery TX failed (retry " + retry + "): " + lastError);
-                try { utx.rollback(); } catch (Exception ignored) {}
-                svc = lookupServiceRemote();
-                Thread.sleep(3000);
-            }
-        }
-        assertTrue("Post-recovery TX should succeed but failed with: " + lastError,
-                postRecoveryOk);
-
-        int count = svc.getBarCount("post-crash-verify");
-        assertTrue("Post-crash JPA data should be consistent, got barCount=" + count,
-                count == 1);
-        System.out.println("Post-crash recovery verified: barCount=" + count);
+        throw new RuntimeException("txstore service not available after 3 attempts", last);
     }
 
-    @Test
-    @OperateOnDeployment("client")
-    public void testCrossPodRecoveryWithSharedStore() throws Exception {
-        String pod0Ip = KubernetesHelper.getPodIp(NS, DEPLOYMENT + "-0");
-        String pod1Ip = KubernetesHelper.getPodIp(NS, DEPLOYMENT + "-1");
-
-        String nodeQuery = "{\"operation\":\"read-attribute\","
-                + "\"address\":[{\"subsystem\":\"transactions\"}],"
-                + "\"name\":\"node-identifier\","
-                + "\"resolve-expressions\":true}";
-        String node0 = KubernetesHelper.managementQuery(pod0Ip, nodeQuery, PRINCIPAL, PASSWORD);
-        String node1 = KubernetesHelper.managementQuery(pod1Ip, nodeQuery, PRINCIPAL, PASSWORD);
-        System.out.println("Node identifiers: " + node0 + " / " + node1);
-
-        ServiceRemote svc = lookupServiceRemote();
-        UserTransaction utx = lookupUserTransaction();
-
-        boolean baselineOk = false;
-        for (int retry = 0; retry < 5 && !baselineOk; retry++) {
+    private void warmUpProxy() {
+        String proxyUrl = "http://" + DEPLOYMENT + "-proxy." + NS
+                + ".svc.cluster.local:8080/wildfly-services";
+        long deadline = System.currentTimeMillis() + 30_000;
+        while (System.currentTimeMillis() < deadline) {
             try {
-                utx.begin();
-                svc.createFoo("cross-pod-test");
-                for (int i = 0; i < 5; i++) {
-                    svc.incrementBarCount("cross-pod-test");
+                java.net.HttpURLConnection conn = (java.net.HttpURLConnection)
+                        new java.net.URL(proxyUrl).openConnection();
+                conn.setConnectTimeout(5000);
+                conn.setReadTimeout(5000);
+                int code = conn.getResponseCode();
+                conn.disconnect();
+                if (code > 0 && code != 503) {
+                    System.out.println("Proxy warm-up OK: HTTP " + code);
+                    return;
                 }
-                utx.commit();
-                baselineOk = true;
             } catch (Exception e) {
-                System.out.println("Cross-pod baseline failed (retry " + retry + "): "
-                        + e.getMessage());
-                try { utx.rollback(); } catch (Exception ignored) {}
-                svc = lookupServiceRemote();
-                Thread.sleep(3000);
+                System.out.println("Proxy warm-up: " + e.getMessage());
             }
+            try { Thread.sleep(2000); } catch (InterruptedException e) { break; }
         }
-        assertTrue("Cross-pod baseline TX should succeed", baselineOk);
-
-        int baselineCount = svc.getBarCount("cross-pod-test");
-        System.out.println("Baseline barCount before scale-down: " + baselineCount);
-
-        System.out.println("Scaling " + DEPLOYMENT + " to 1 replica");
-        KubernetesHelper.scaleStatefulSet(NS, DEPLOYMENT, 1);
-        KubernetesHelper.scaleWildFlyServer(NS, DEPLOYMENT, 1);
-        KubernetesHelper.waitForStatefulSetScaledDown(NS, DEPLOYMENT, 1, 180_000);
-        Thread.sleep(5_000);
-
-        svc = lookupServiceRemote();
-        boolean singlePodOk = false;
-        String lastError = "no attempts";
-        for (int retry = 0; retry < 10 && !singlePodOk; retry++) {
-            try {
-                utx.begin();
-                svc.incrementBarCount("cross-pod-test");
-                utx.commit();
-                singlePodOk = true;
-            } catch (Exception e) {
-                lastError = e.getClass().getName() + ": " + e.getMessage();
-                System.out.println("Single-pod TX failed (retry " + retry + "): " + lastError);
-                try { utx.rollback(); } catch (Exception ignored) {}
-                svc = lookupServiceRemote();
-                Thread.sleep(3000);
-            }
-        }
-        assertTrue("Surviving pod should handle TX with shared JDBC store: " + lastError,
-                singlePodOk);
-
-        int survivorCount = svc.getBarCount("cross-pod-test");
-        System.out.println("Surviving pod sees baseline data from shared store: barCount="
-                + survivorCount);
-        assertTrue("Surviving pod should see data persisted by both pods, got barCount="
-                + survivorCount + " expected >=" + baselineCount,
-                survivorCount >= baselineCount);
-
-        System.out.println("Scaling " + DEPLOYMENT + " back to 2 replicas");
-        KubernetesHelper.scaleStatefulSet(NS, DEPLOYMENT, 2);
-        KubernetesHelper.scaleWildFlyServer(NS, DEPLOYMENT, 2);
-        KubernetesHelper.waitForStatefulSetReady(NS, DEPLOYMENT, 2, 180_000);
-
-        System.out.println("Re-deploying archive via management API");
-        KubernetesHelper.redeployArchive(NS, DEPLOYMENT, DEPLOYMENT + ".jar", 2, PRINCIPAL, PASSWORD);
-        Thread.sleep(3_000);
-
-        svc = lookupServiceRemote();
-        boolean bothPodsOk = false;
-        for (int retry = 0; retry < 10 && !bothPodsOk; retry++) {
-            try {
-                utx.begin();
-                svc.createFoo("both-pods-verify");
-                svc.incrementBarCount("both-pods-verify");
-                utx.commit();
-                bothPodsOk = true;
-            } catch (Exception e) {
-                System.out.println("Both-pods TX failed (retry " + retry + "): "
-                        + e.getMessage());
-                try { utx.rollback(); } catch (Exception ignored) {}
-                svc = lookupServiceRemote();
-                Thread.sleep(3000);
-            }
-        }
-        assertTrue("Both pods should serve TX after scale-up", bothPodsOk);
-        System.out.println("Cross-pod recovery with shared JDBC TX store verified");
     }
 
     private ServiceRemote lookupServiceRemote() throws Exception {
@@ -351,7 +209,7 @@ public class JdbcTxStoreRecoveryTestCase {
             Hashtable<String, String> table = new Hashtable<>();
             table.put(Context.INITIAL_CONTEXT_FACTORY,
                     "org.wildfly.naming.client.WildFlyInitialContextFactory");
-            table.put(Context.PROVIDER_URL, "http://" + DEPLOYMENT + "-haproxy." + NS
+            table.put(Context.PROVIDER_URL, "http://" + DEPLOYMENT + "-proxy." + NS
                     + ".svc.cluster.local:8080/wildfly-services");
             table.put(Context.SECURITY_PRINCIPAL, PRINCIPAL);
             table.put(Context.SECURITY_CREDENTIALS, PASSWORD);

@@ -45,7 +45,21 @@ public class DnrCleanupTestCase extends InClusterEjbAbstractTestCase {
     @Test
     @OperateOnDeployment("client")
     public void testLookupAfterFullClusterRestart() throws Exception {
-        Incrementor bean = lookupIncrementor("StatelessIncrementorBean", false);
+        Incrementor bean = null;
+        long initDeadline = System.currentTimeMillis() + 60_000;
+        while (System.currentTimeMillis() < initDeadline) {
+            try {
+                bean = lookupIncrementor("StatelessIncrementorBean", false);
+                bean.increment();
+                break;
+            } catch (Exception e) {
+                System.out.println("Waiting for service deployment to become available: " + e.getMessage());
+                Thread.sleep(5000);
+            }
+        }
+        if (bean == null) {
+            throw new RuntimeException("Service deployment not available after 60s");
+        }
 
         List<String> nodesBefore = new ArrayList<>();
         for (int i = 0; i < COUNT; i++) {
@@ -58,17 +72,19 @@ public class DnrCleanupTestCase extends InClusterEjbAbstractTestCase {
         assertTrue("Expected 2 pods before scale-down, got: " + uniqueBefore,
                 uniqueBefore.size() >= 2);
 
+        // CR-ONLY scaling: the operator owns the StatefulSet. Patching the STS
+        // directly races the CR update and makes the operator revert the change
+        // (scale back up), deadlocking the transition. Scale only the WildFlyServer
+        // CR and let the operator drive the StatefulSet.
         System.out.println("Scaling service to 0 replicas");
-        KubernetesHelper.scaleStatefulSet(Constants.OPENSHIFT_NAMESPACE, "service", 0);
         KubernetesHelper.scaleWildFlyServer(Constants.OPENSHIFT_NAMESPACE, "service", 0);
-        KubernetesHelper.waitForStatefulSetScaledDown(Constants.OPENSHIFT_NAMESPACE, "service", 0, 180_000);
+        KubernetesHelper.waitForStatefulSetScaledDown(Constants.OPENSHIFT_NAMESPACE, "service", 0, 300_000);
 
         Thread.sleep(5000);
 
         System.out.println("Scaling service back to 2 replicas");
-        KubernetesHelper.scaleStatefulSet(Constants.OPENSHIFT_NAMESPACE, "service", 2);
         KubernetesHelper.scaleWildFlyServer(Constants.OPENSHIFT_NAMESPACE, "service", 2);
-        KubernetesHelper.waitForStatefulSetReady(Constants.OPENSHIFT_NAMESPACE, "service", 2, 180_000);
+        KubernetesHelper.waitForStatefulSetReady(Constants.OPENSHIFT_NAMESPACE, "service", 2, 300_000);
 
         System.out.println("Re-deploying archive via management API");
         KubernetesHelper.redeployArchive(Constants.OPENSHIFT_NAMESPACE, "service", "service.jar",

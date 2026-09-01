@@ -75,19 +75,34 @@ public class JpaCrashRecoveryTestCase {
                 .setPassword(PASSWORD)
                 .setJdbcTxStore(true)
                 .setXaDatasource(true)
+                .setFatImage(true)
+                .setDeactivateTransactionRecovery(true)
                 .addSystemProperty("POSTGRESQL_USER", "postgres")
                 .addSystemProperty("POSTGRESQL_PASSWORD", "postgres")
-                .addSystemProperty("POSTGRESQL_DATABASE", "postgres")
+                // Per-deployment database so this test's foo/jbosststxtable are isolated from the
+                // other recovery deployments — required for a clean full `mvn clean test` run.
+                .addSystemProperty("POSTGRESQL_DATABASE", DEPLOYMENT)
                 .addSystemProperty("POSTGRESQL_HOST", "postgres." + NS + ".svc.cluster.local");
     }
 
     @After
     public void cleanup() {
-        try {
-            KubernetesHelper.scaleStatefulSet(NS, DEPLOYMENT, 2);
-            KubernetesHelper.scaleWildFlyServer(NS, DEPLOYMENT, 2);
-            KubernetesHelper.waitForStatefulSetReady(NS, DEPLOYMENT, 2, 180_000);
-        } catch (Exception ignored) {}
+        // No method scales the deployment down — crashed pods are restarted in-place
+        // by the StatefulSet — so there is nothing to scale back. Best-effort DB
+        // cleanup only (runs client-side, so it may be a no-op; unique per-run names
+        // in the crash tests are what actually guarantee isolation across runs).
+        for (int retry = 0; retry < 10; retry++) {
+            try {
+                CrashRemote svc = lookupCrashRemoteOnPod(DEPLOYMENT + "-0");
+                svc.cleanupDatabase();
+                System.out.println("cleanup: database cleaned via pod-0");
+                return;
+            } catch (Exception e) {
+                System.out.println("cleanup: retry " + retry + ": " + e.getMessage());
+                try { Thread.sleep(3_000); } catch (InterruptedException ie) { break; }
+            }
+        }
+        System.out.println("cleanup: WARNING — could not clean database");
     }
 
     @Test
@@ -119,12 +134,8 @@ public class JpaCrashRecoveryTestCase {
 
         System.out.println("Waiting for pod to restart after halt...");
         Thread.sleep(2_000);
-        KubernetesHelper.waitForStatefulSetReady(NS, DEPLOYMENT, 2, 180_000);
+        KubernetesHelper.waitForStatefulSetReady(NS, DEPLOYMENT, 2, 300_000);
         Thread.sleep(5_000);
-
-        System.out.println("Re-deploying archive via management API");
-        KubernetesHelper.redeployArchive(NS, DEPLOYMENT, DEPLOYMENT + ".jar", 2, PRINCIPAL, PASSWORD);
-        Thread.sleep(3_000);
 
         svc = lookupCrashRemote();
         int barCount = -1;
@@ -191,12 +202,8 @@ public class JpaCrashRecoveryTestCase {
         assertTrue("persistAndCrashOnPrepare should cause a communication failure", crashed);
 
         Thread.sleep(2_000);
-        KubernetesHelper.waitForStatefulSetReady(NS, DEPLOYMENT, 2, 180_000);
+        KubernetesHelper.waitForStatefulSetReady(NS, DEPLOYMENT, 2, 300_000);
         Thread.sleep(5_000);
-
-        System.out.println("Re-deploying archive via management API");
-        KubernetesHelper.redeployArchive(NS, DEPLOYMENT, DEPLOYMENT + ".jar", 2, PRINCIPAL, PASSWORD);
-        Thread.sleep(3_000);
 
         svc = lookupCrashRemote();
         int barCount = -1;
@@ -236,12 +243,8 @@ public class JpaCrashRecoveryTestCase {
         assertTrue("persistMultipleAndCrash should cause a communication failure", crashed);
 
         Thread.sleep(2_000);
-        KubernetesHelper.waitForStatefulSetReady(NS, DEPLOYMENT, 2, 180_000);
+        KubernetesHelper.waitForStatefulSetReady(NS, DEPLOYMENT, 2, 300_000);
         Thread.sleep(5_000);
-
-        System.out.println("Re-deploying archive via management API");
-        KubernetesHelper.redeployArchive(NS, DEPLOYMENT, DEPLOYMENT + ".jar", 2, PRINCIPAL, PASSWORD);
-        Thread.sleep(3_000);
 
         svc = lookupCrashRemote();
         for (String name : names) {
@@ -266,53 +269,94 @@ public class JpaCrashRecoveryTestCase {
     }
 
     /**
-     * Cross-pod recovery: crash pod-1 mid-2PC, scale it away, trigger
-     * recovery on pod-0, verify pod-0 recovers pod-1's XA-prepared
-     * PostgreSQL resource from the shared JDBC TX store.
+     * Cross-pod recovery over the SHARED JDBC TX store: crash pod-1 mid-2PC, then
+     * verify pod-0 recovers pod-1's XA-prepared PostgreSQL branch — WHILE pod-1 is
+     * still down — via pod-0's periodic recovery scan (xaRecoveryNodes=*).
+     *
+     * Attribution by timing gate (no scale-down): the StatefulSet always restarts a
+     * crashed pod, so a scale-down-to-orphan is unwinnable — the operator refuses to
+     * scale down until the pod is Running again, by which point it has already
+     * self-recovered. Instead we exploit the timing: pod-0's periodic recovery fires
+     * every ~10s (periodicRecoveryPeriod), whereas pod-1's container restart takes
+     * ~35s. Observing the recovered row on pod-0 while the StatefulSet still reports
+     * readyReplicas &lt; 2 (pod-1 not yet back) proves pod-0 — not pod-1 — performed
+     * the recovery. The data was NOT committed at crash time (the JVM halted mid-2PC),
+     * so any later appearance is recovery, and pod-1 being down rules pod-1 out.
+     *
      * Requires xaRecoveryNodes=* in standalone.xml.
      */
     @Test
     @OperateOnDeployment("client")
     public void testCrossPodRecovery() throws Exception {
-        CrashRemote pod1Svc = lookupCrashRemoteOnPod(DEPLOYMENT + "-1");
+        // Unique per-run suffix — the shared `foo` table persists across runs and the
+        // @After DB cleanup runs client-side (can't reach the cluster), so a fixed
+        // name could match a stale row from a prior run and pass spuriously.
+        String name = "cross-pod-recovery-" + System.currentTimeMillis();
 
+        CrashRemote pod1Svc = lookupCrashRemoteOnPod(DEPLOYMENT + "-1");
         boolean crashed = false;
         try {
-            pod1Svc.persistAndCrash("cross-pod-recovery");
+            pod1Svc.persistAndCrash(name);
         } catch (Exception e) {
             crashed = true;
         }
         assertTrue("persistAndCrash should cause a communication failure", crashed);
 
-        // Scale down to 1 replica so pod-1 cannot self-recover.
-        // Scale StatefulSet directly for speed, then update the CR so the
-        // operator doesn't fight the change.
-        KubernetesHelper.scaleStatefulSet(NS, DEPLOYMENT, 1);
-        KubernetesHelper.scaleWildFlyServer(NS, DEPLOYMENT, 1);
-        KubernetesHelper.waitForStatefulSetScaledDown(NS, DEPLOYMENT, 1, 240_000);
+        // Poll pod-0 for the recovered row while pod-1 is still down. Success is
+        // barCount==1 observed while readyReplicas < 2 — a peer recovered it. If
+        // pod-1 comes back (readyReplicas==2) before we witness that, attribution is
+        // lost and the test fails: we cannot then distinguish pod-0's recovery from
+        // pod-1's own startup recovery.
+        CrashRemote pod0Svc = null;
+        boolean witnessed = false;
+        int lastBarCount = -1;
+        int lastReady = -1;
+        long deadline = System.currentTimeMillis() + 300_000;
+        while (System.currentTimeMillis() < deadline) {
+            Thread.sleep(3_000);
 
-        // Periodic recovery runs every ~10s (configured via
-        // periodicRecoveryPeriod system property in configureJdbcTxStore).
-        // Poll until pod-0 recovers pod-1's XA-prepared data.
-        CrashRemote pod0Svc = lookupCrashRemoteOnPod(DEPLOYMENT + "-0");
-        int barCount = -1;
-        for (int attempt = 0; attempt < 20; attempt++) {
-            Thread.sleep(5_000);
+            int ready;
             try {
-                barCount = pod0Svc.getBarCount("cross-pod-recovery");
-                if (barCount >= 0) {
-                    break;
-                }
+                ready = KubernetesHelper.getReadyReplicas(NS, DEPLOYMENT);
             } catch (Exception e) {
-                System.out.println("Cross-pod recovery check attempt " + attempt
-                        + ": " + e.getMessage());
-                pod0Svc = lookupCrashRemoteOnPod(DEPLOYMENT + "-0");
+                System.out.println("readyReplicas check: " + e.getMessage());
+                continue;
+            }
+            lastReady = ready;
+
+            int barCount = -1;
+            try {
+                if (pod0Svc == null) {
+                    pod0Svc = lookupCrashRemoteOnPod(DEPLOYMENT + "-0");
+                }
+                barCount = pod0Svc.getBarCount(name);
+            } catch (Exception e) {
+                System.out.println("Cross-pod recovery check: " + e.getMessage());
+                pod0Svc = null;
+            }
+            lastBarCount = barCount;
+
+            if (barCount == 1 && ready < 2) {
+                witnessed = true;
+                System.out.println("Cross-pod recovery witnessed: pod-0 sees barCount=1"
+                        + " while StatefulSet readyReplicas=" + ready + " (pod-1 down)");
+                break;
+            }
+            if (barCount == 1 && ready >= 2) {
+                // Recovered, but pod-1 is already back — cannot attribute to pod-0.
+                System.out.println("barCount=1 but pod-1 already Ready (readyReplicas="
+                        + ready + ") — attribution ambiguous");
+                break;
             }
         }
 
-        assertTrue("Pod-0 must recover pod-1's XA-prepared data from the shared"
-                + " JDBC TX store, got barCount=" + barCount,
-                barCount == 1);
+        assertTrue("Cross-pod recovery must be witnessed on pod-0 (barCount=1) WHILE"
+                + " pod-1 is still down (readyReplicas < 2), proving the shared JDBC"
+                + " store let a peer recover pod-1's XA-prepared branch. lastBarCount="
+                + lastBarCount + ", lastReady=" + lastReady, witnessed);
+
+        // Let pod-1 finish restarting so subsequent methods see a healthy cluster.
+        KubernetesHelper.waitForStatefulSetReady(NS, DEPLOYMENT, 2, 300_000);
     }
 
     private CrashRemote lookupCrashRemoteOnPod(String podName) throws Exception {
@@ -350,7 +394,7 @@ public class JpaCrashRecoveryTestCase {
             Hashtable<String, String> table = new Hashtable<>();
             table.put(Context.INITIAL_CONTEXT_FACTORY,
                     "org.wildfly.naming.client.WildFlyInitialContextFactory");
-            table.put(Context.PROVIDER_URL, "http://" + DEPLOYMENT + "-haproxy." + NS
+            table.put(Context.PROVIDER_URL, "http://" + DEPLOYMENT + "-proxy." + NS
                     + ".svc.cluster.local:8080/wildfly-services");
             table.put(Context.SECURITY_PRINCIPAL, PRINCIPAL);
             table.put(Context.SECURITY_CREDENTIALS, PASSWORD);

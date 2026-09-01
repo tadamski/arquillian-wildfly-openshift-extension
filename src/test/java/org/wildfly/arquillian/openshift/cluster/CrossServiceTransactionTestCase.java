@@ -28,11 +28,50 @@ public class CrossServiceTransactionTestCase extends CrossDeploymentAbstractTest
         cleanupTransaction();
     }
 
+    private MandatoryCounter lookupBackendWithRetry() throws Exception {
+        warmUpBackendProxy();
+        Exception last = null;
+        for (int attempt = 0; attempt < 3; attempt++) {
+            try {
+                return lookupBackendMandatoryCounter();
+            } catch (Exception e) {
+                last = e;
+                System.out.println("Backend lookup attempt " + (attempt + 1) + ": " + e.getMessage());
+                Thread.sleep(5000);
+            }
+        }
+        throw new RuntimeException("Backend not available after 3 attempts", last);
+    }
+
+    private void warmUpBackendProxy() {
+        String proxyUrl = "http://backend-proxy."
+                + org.wildfly.arquillian.openshift.api.Constants.OPENSHIFT_NAMESPACE
+                + ".svc.cluster.local:8080/wildfly-services";
+        long deadline = System.currentTimeMillis() + 30_000;
+        while (System.currentTimeMillis() < deadline) {
+            try {
+                java.net.HttpURLConnection conn = (java.net.HttpURLConnection)
+                        new java.net.URL(proxyUrl).openConnection();
+                conn.setConnectTimeout(5000);
+                conn.setReadTimeout(5000);
+                int code = conn.getResponseCode();
+                conn.disconnect();
+                if (code > 0 && code != 503) {
+                    System.out.println("Backend proxy warm-up OK: HTTP " + code);
+                    return;
+                }
+            } catch (Exception e) {
+                System.out.println("Backend proxy warm-up: " + e.getMessage());
+            }
+            try { Thread.sleep(2000); } catch (InterruptedException e) { break; }
+        }
+    }
+
     @Test
     @OperateOnDeployment("client")
     public void testCrossServiceTxCommit() throws Exception {
         MandatoryCounter serviceBean = lookupMandatoryCounter();
-        MandatoryCounter backendBean = lookupBackendMandatoryCounter();
+        MandatoryCounter backendBean = lookupBackendWithRetry();
         UserTransaction utx = lookupUserTransaction();
 
         boolean committed = false;
@@ -58,7 +97,7 @@ public class CrossServiceTransactionTestCase extends CrossDeploymentAbstractTest
     @OperateOnDeployment("client")
     public void testCrossServiceTxRollback() throws Exception {
         MandatoryCounter serviceBean = lookupMandatoryCounter();
-        MandatoryCounter backendBean = lookupBackendMandatoryCounter();
+        MandatoryCounter backendBean = lookupBackendWithRetry();
         UserTransaction utx = lookupUserTransaction();
 
         utx.begin();
@@ -73,7 +112,7 @@ public class CrossServiceTransactionTestCase extends CrossDeploymentAbstractTest
     @Test
     @OperateOnDeployment("client")
     public void testBackendMandatoryWithoutTxFails() throws Exception {
-        MandatoryCounter backendBean = lookupBackendMandatoryCounter();
+        MandatoryCounter backendBean = lookupBackendWithRetry();
 
         boolean exceptionThrown = false;
         try {

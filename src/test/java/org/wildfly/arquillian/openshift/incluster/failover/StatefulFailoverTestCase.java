@@ -1,7 +1,7 @@
 package org.wildfly.arquillian.openshift.incluster.failover;
 
 import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertNotEquals;
+import static org.junit.Assert.assertTrue;
 
 import org.jboss.arquillian.container.test.api.Deployment;
 import org.jboss.arquillian.container.test.api.OperateOnDeployment;
@@ -19,9 +19,10 @@ import org.wildfly.arquillian.openshift.incluster.failover.bean.StatefulIncremen
 import org.wildfly.arquillian.openshift.profile.InClusterEjbAbstractTestCase;
 
 /**
- * Tests SFSB failover after pod death. Establishes session affinity with 20 calls,
- * kills the target pod, then verifies the counter state is preserved on the
- * failover node and affinity sticks to the new pod for subsequent calls.
+ * Tests SFSB behavior under pod death with strict-routing proxy. The proxy
+ * enforces fail-closed semantics: existing connections to a dead pod are
+ * dropped with no silent reroute (prevents WFTXN0031). After pod recovery,
+ * a fresh JNDI lookup restores service — new SFSB session, counter resets.
  */
 @RunWith(Arquillian.class)
 public class StatefulFailoverTestCase extends InClusterEjbAbstractTestCase {
@@ -34,6 +35,7 @@ public class StatefulFailoverTestCase extends InClusterEjbAbstractTestCase {
     }
 
     private static final int COUNT = 20;
+    private static final String NS = Constants.OPENSHIFT_NAMESPACE;
 
     @Test
     @OperateOnDeployment("client")
@@ -54,27 +56,44 @@ public class StatefulFailoverTestCase extends InClusterEjbAbstractTestCase {
             }
 
             System.out.println("Deleting pod " + target);
-            KubernetesHelper.deletePod(Constants.OPENSHIFT_NAMESPACE, target);
-            KubernetesHelper.waitForPodTermination(Constants.OPENSHIFT_NAMESPACE, target, 60_000);
+            KubernetesHelper.deletePod(NS, target);
+            KubernetesHelper.waitForPodTermination(NS, target, 60_000);
 
-            result = bean.increment();
-            String failoverTarget = result.getNode();
-            System.out.println("Failover target: " + failoverTarget);
+            // Strict proxy: old bean holds affinity token for dead pod — must fail-closed
+            boolean failClosed = false;
+            try {
+                bean.increment();
+            } catch (Exception e) {
+                failClosed = true;
+                System.out.println("Fail-closed as expected: " + e.getClass().getSimpleName());
+            }
+            assertTrue("Strict proxy must fail-closed when target pod is down", failClosed);
 
-            assertEquals(count++, result.getValue().intValue());
-            assertNotEquals("Bean did not failover to a different node", target, failoverTarget);
+            // Wait for pod recovery and archive redeploy
+            KubernetesHelper.waitForPodReady(NS, target, 120_000);
+            KubernetesHelper.redeployArchiveOnPod(NS, "service", "service.jar",
+                    target, PRINCIPAL, PASSWORD);
+            Thread.sleep(3_000);
 
-            for (int i = 0; i < COUNT; i++) {
-                result = bean.increment();
-                assertEquals(count++, result.getValue().intValue());
-                assertEquals("Affinity lost after failover on iteration " + i,
-                        failoverTarget, result.getNode());
+            // Fresh lookup — new SFSB session, counter resets
+            Incrementor freshBean = lookupIncrementor("StatefulIncrementorBean", true);
+            try {
+                result = freshBean.increment();
+                assertEquals("New SFSB session starts at 1", 1, result.getValue().intValue());
+                String recoveryNode = result.getNode();
+                System.out.println("Recovery target: " + recoveryNode);
+
+                for (int i = 0; i < COUNT; i++) {
+                    result = freshBean.increment();
+                    assertEquals(i + 2, result.getValue().intValue());
+                    assertEquals("Affinity lost after recovery on iteration " + i,
+                            recoveryNode, result.getNode());
+                }
+            } finally {
+                try { freshBean.remove(); } catch (Exception ignored) {}
             }
         } finally {
-            try {
-                bean.remove();
-            } catch (Exception ignored) {
-            }
+            try { bean.remove(); } catch (Exception ignored) {}
         }
     }
 

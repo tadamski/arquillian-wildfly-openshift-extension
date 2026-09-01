@@ -9,4 +9,5 @@ public interface CrashRemote {
     void persistAndCrashOnPrepare(String name);
     void persistMultipleAndCrash(String[] names);
     int getBarCount(String name);
+    void cleanupDatabase();
 }

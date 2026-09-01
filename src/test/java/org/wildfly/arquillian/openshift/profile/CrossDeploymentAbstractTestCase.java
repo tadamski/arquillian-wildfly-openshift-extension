@@ -18,7 +18,7 @@ import org.wildfly.arquillian.openshift.incluster.failover.bean.StatelessIncreme
 /**
  * Extended profile for cross-deployment tests. Adds a third deployment — backend JAR
  * (1 replica) — to the InClusterEjb profile. Provides lookup helpers for backend beans
- * via the backend-haproxy route. Used by CrossDeploymentLookup and CrossServiceTransaction.
+ * via the backend-proxy route. Used by CrossDeploymentLookup and CrossServiceTransaction.
  */
 @RunWith(Arquillian.class)
 public abstract class CrossDeploymentAbstractTestCase extends InClusterEjbAbstractTestCase {

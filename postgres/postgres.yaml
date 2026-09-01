@@ -27,6 +27,9 @@ spec:
         image: image-registry.openshift-image-registry.svc:5000/wildfly-testsuite/build-postgres:latest
         imagePullPolicy: Always
         name: postgres
+        # XA/2PC is required by the crash-recovery tests. PostgreSQL disables prepared
+        # transactions by default (max_prepared_transactions=0); enable them here.
+        args: ["-c", "max_prepared_transactions=64"]
         ports:
         - containerPort: 5432
           protocol: TCP

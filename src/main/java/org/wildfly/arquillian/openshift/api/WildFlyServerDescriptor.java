@@ -30,6 +30,8 @@ public class WildFlyServerDescriptor implements Descriptor {
     private String password;
     private boolean jdbcTxStore;
     private boolean xaDatasource;
+    private boolean fatImage;
+    private boolean deactivateTransactionRecovery;
 
     public WildFlyServerDescriptor(Archive<?> archive) {
         this.archive = archive;
@@ -100,6 +102,9 @@ public class WildFlyServerDescriptor implements Descriptor {
         if (xaDatasource) {
             sb.append("-xads");
         }
+        if (fatImage) {
+            sb.append("-fat");
+        }
         String result = "";
         try {
             result = encodeSHA256(
@@ -160,6 +165,33 @@ public class WildFlyServerDescriptor implements Descriptor {
 
     public boolean isXaDatasource() {
         return xaDatasource;
+    }
+
+    public WildFlyServerDescriptor setFatImage(boolean fatImage) {
+        this.fatImage = fatImage;
+        return this;
+    }
+
+    public boolean isFatImage() {
+        return fatImage;
+    }
+
+    /**
+     * Disables the WildFly Operator's scale-down transaction recovery. When active (the operator
+     * default), the operator refuses to remove a pod on scale-down until Narayana reports its
+     * object store clean. Crash-recovery tests deliberately leave an unrecoverable branch
+     * (see {@code CrashXAResource#recover} returning empty), which never clears — so the operator
+     * would hold the pod in recovery indefinitely and the StatefulSet never returns to full
+     * replicas. These tests verify recovery themselves (periodic recovery + {@code xaRecoveryNodes=*}),
+     * so the operator's scale-down recovery is redundant here and must be deactivated.
+     */
+    public WildFlyServerDescriptor setDeactivateTransactionRecovery(boolean deactivateTransactionRecovery) {
+        this.deactivateTransactionRecovery = deactivateTransactionRecovery;
+        return this;
+    }
+
+    public boolean isDeactivateTransactionRecovery() {
+        return deactivateTransactionRecovery;
     }
 
     @Override

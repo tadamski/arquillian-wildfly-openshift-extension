@@ -1,8 +1,7 @@
 package org.wildfly.arquillian.openshift.incluster.failover;
 
 import static org.junit.Assert.assertEquals;
-
-import jakarta.ejb.NoSuchEJBException;
+import static org.junit.Assert.assertTrue;
 
 import org.jboss.arquillian.container.test.api.Deployment;
 import org.jboss.arquillian.container.test.api.OperateOnDeployment;
@@ -20,8 +19,10 @@ import org.wildfly.arquillian.openshift.incluster.failover.bean.Result;
 import org.wildfly.arquillian.openshift.profile.InClusterEjbAbstractTestCase;
 
 /**
- * Verifies that a @Stateful(passivationCapable=false) bean does NOT failover
- * after pod death — the client must get NoSuchEJBException.
+ * Verifies that a @Stateful(passivationCapable=false) bean session is lost
+ * after pod death. Under strict-routing proxy, the connection to the dead pod
+ * is dropped (fail-closed). After pod recovery, the old session is gone —
+ * passivation-disabled means no Infinispan replication.
  */
 @RunWith(Arquillian.class)
 public class PassivationDisabledStatefulFailoverTestCase extends InClusterEjbAbstractTestCase {
@@ -34,6 +35,7 @@ public class PassivationDisabledStatefulFailoverTestCase extends InClusterEjbAbs
     }
 
     private static final int COUNT = 10;
+    private static final String NS = Constants.OPENSHIFT_NAMESPACE;
 
     @Test
     @OperateOnDeployment("client")
@@ -54,21 +56,37 @@ public class PassivationDisabledStatefulFailoverTestCase extends InClusterEjbAbs
             }
 
             System.out.println("Deleting pod " + target);
-            KubernetesHelper.deletePod(Constants.OPENSHIFT_NAMESPACE, target);
-            KubernetesHelper.waitForPodTermination(Constants.OPENSHIFT_NAMESPACE, target, 60_000);
+            KubernetesHelper.deletePod(NS, target);
+            KubernetesHelper.waitForPodTermination(NS, target, 60_000);
 
+            // Strict proxy: connection to dead pod is dropped — no reroute
+            boolean failClosed = false;
             try {
                 bean.increment();
-                throw new AssertionError(
-                        "Expected NoSuchEJBException — passivationCapable=false bean must not failover");
-            } catch (NoSuchEJBException expected) {
-                System.out.println("Got expected NoSuchEJBException: " + expected.getMessage());
+            } catch (Exception e) {
+                failClosed = true;
+                System.out.println("Fail-closed as expected: " + e.getClass().getSimpleName());
+            }
+            assertTrue("Strict proxy must fail-closed when target pod is down", failClosed);
+
+            // Wait for pod recovery — same pod name under StatefulSet
+            KubernetesHelper.waitForPodReady(NS, target, 120_000);
+            KubernetesHelper.redeployArchiveOnPod(NS, "service", "service.jar",
+                    target, PRINCIPAL, PASSWORD);
+            Thread.sleep(3_000);
+
+            // Fresh lookup — new session, counter resets (state not replicated)
+            Incrementor freshBean = lookupIncrementor("PassivationDisabledStatefulIncrementorBean", true);
+            try {
+                result = freshBean.increment();
+                assertEquals("Session state lost — counter must restart at 1", 1,
+                        result.getValue().intValue());
+                System.out.println("New session on " + result.getNode() + " after pod recovery");
+            } finally {
+                try { freshBean.remove(); } catch (Exception ignored) {}
             }
         } finally {
-            try {
-                bean.remove();
-            } catch (Exception ignored) {
-            }
+            try { bean.remove(); } catch (Exception ignored) {}
         }
     }
 }

@@ -30,12 +30,14 @@ import org.wildfly.arquillian.openshift.incluster.failover.bean.StatelessIncreme
 import org.wildfly.arquillian.openshift.incluster.failover.bean.IncrementorBean;
 
 /**
- * Tests EJB-to-EJB forwarding with TX context under failover. Establishes which pods
- * handle forwarding calls, kills one pod mid-TX, and verifies the TX rolls back cleanly.
- * After failover, confirms forwarding resumes on the surviving pod within a new TX.
+ * Tests EJB-to-EJB forwarding with TX context under pod death. Establishes which
+ * pods handle forwarding calls, kills one pod and rolls back the TX, then after
+ * pod recovery confirms forwarding resumes via fresh lookup.
  */
 @RunWith(Arquillian.class)
 public class TxForwardingFailoverTestCase extends InClusterEjbAbstractTestCase {
+
+    private static final String NS = Constants.OPENSHIFT_NAMESPACE;
 
     @Deployment(name = "service")
     public static WildFlyServerDescriptor service() {
@@ -70,23 +72,31 @@ public class TxForwardingFailoverTestCase extends InClusterEjbAbstractTestCase {
 
         UserTransaction utx = lookupUserTransaction();
         utx.begin();
-        boolean committed = false;
+        boolean rolledBack = false;
         try {
             bean.forward();
             System.out.println("Killing pod " + podToKill + " during TX forwarding");
-            KubernetesHelper.deletePod(Constants.OPENSHIFT_NAMESPACE, podToKill);
-            KubernetesHelper.waitForPodTermination(Constants.OPENSHIFT_NAMESPACE, podToKill, 60_000);
+            KubernetesHelper.deletePod(NS, podToKill);
+            KubernetesHelper.waitForPodTermination(NS, podToKill, 60_000);
             utx.rollback();
-            committed = true;
+            rolledBack = true;
         } finally {
-            if (!committed) {
+            if (!rolledBack) {
                 cleanupTransaction();
             }
         }
 
+        // Wait for pod recovery and archive redeploy
+        KubernetesHelper.waitForPodReady(NS, podToKill, 120_000);
+        KubernetesHelper.redeployArchiveOnPod(NS, "service", "service.jar",
+                podToKill, PRINCIPAL, PASSWORD);
+        Thread.sleep(3_000);
+
+        // Fresh lookup — forwarding should work again
+        bean = lookupForwardingBean();
         for (int i = 0; i < COUNT; i++) {
             Result<String> result = bean.forward();
-            assertNotNull("Result should not be null after failover", result);
+            assertNotNull("Result should not be null after recovery", result);
             assertTrue("Value should start with 'forwarded:'",
                     result.getValue().startsWith("forwarded:"));
         }

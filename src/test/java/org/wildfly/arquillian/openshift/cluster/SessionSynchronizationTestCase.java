@@ -22,7 +22,7 @@ import org.wildfly.arquillian.openshift.cluster.bean.SessionSyncBean;
 import org.wildfly.arquillian.openshift.incluster.failover.bean.Result;
 
 /**
- * Tests SessionSynchronization callback delivery on a clustered SFSB
+ * Tests SessionSynchronization callback delivery on a single-replica SFSB
  * over EJB-over-HTTP (EJB §4.3.6).
  *
  * The spec mandates three callbacks on the SFSB instance:
@@ -44,9 +44,19 @@ import org.wildfly.arquillian.openshift.incluster.failover.bean.Result;
 @RunWith(Arquillian.class)
 public class SessionSynchronizationTestCase extends InClusterEjbAbstractTestCase {
 
-    @Deployment(name = "service")
+    @Deployment(name = "sessionsync")
     public static WildFlyServerDescriptor service() {
-        JavaArchive jar = ShrinkWrap.create(JavaArchive.class, "service.jar");
+        // Own deployment (archive "sessionsync.jar" → CR/pods/proxy "sessionsync"), deliberately NOT
+        // the shared "service" deployment. This test needs replicas=1: @SessionSynchronization callback
+        // semantics are exercised on a single, non-clustered SFSB. A clustered SFSB (the ejb-dist-cache
+        // layer added at replicas>1) puts the bean behind an Infinispan cache with pessimistic locking
+        // on the bean key, and the test's rapid same-session callback-flag reads then deadlock
+        // (ISPN000299 lock-acquisition timeout). But keeping replicas=1 under the shared "service" name
+        // provisions a different server image (no dist-cache) than the 44 replicas=2 "service" tests,
+        // which forced a mid-run teardown/recreate of "service" — recreating its strict-routing proxy
+        // pod and poisoning the long-lived test-executor's HTTP connection pool, cascading
+        // connection-timeout failures across the suite. A distinct deployment name avoids both traps.
+        JavaArchive jar = ShrinkWrap.create(JavaArchive.class, "sessionsync.jar");
         jar.addClasses(SessionSyncBeanRemote.class, SessionSyncBean.class, Result.class);
         return new WildFlyServerDescriptor(jar)
                 .setReplicas(1)
@@ -77,16 +87,22 @@ public class SessionSynchronizationTestCase extends InClusterEjbAbstractTestCase
         boolean committed = false;
         try {
             bean.doWork();
-
-            // afterBegin must have fired as soon as the TX was associated
-            assertTrue("afterBegin() must be called when TX begins on the SFSB",
-                    bean.wasAfterBeginCalled().getValue());
-
             utx.commit();
             committed = true;
         } finally {
             if (!committed) cleanupTransaction();
         }
+
+        // Callback flags are read only AFTER the TX completes. The getters are
+        // NOT_SUPPORTED, so calling one suspends the caller's TX; while that TX is
+        // still active the SessionSynchronization interceptor holds the SFSB
+        // instance lock for its whole lifetime, so a suspended-TX invocation would
+        // block on that lock and time out (WFLYEJB0228). This is EJB container
+        // semantics (not proxy/HTTP related). afterBegin fired during the TX and
+        // its flag persists (afterCompletion never clears it), so asserting it
+        // here still proves the callback was delivered.
+        assertTrue("afterBegin() must be called when TX begins on the SFSB",
+                bean.wasAfterBeginCalled().getValue());
 
         // After commit: beforeCompletion and afterCompletion(COMMITTED) must have fired
         assertTrue("beforeCompletion() must be called before TX commit",
@@ -114,12 +130,15 @@ public class SessionSynchronizationTestCase extends InClusterEjbAbstractTestCase
         utx.begin();
         try {
             bean.doWork();
-
-            assertTrue("afterBegin() must be called when TX begins on the SFSB",
-                    bean.wasAfterBeginCalled().getValue());
         } finally {
             utx.rollback();
         }
+
+        // afterBegin fired during the TX (flag persists); read it after rollback so
+        // the NOT_SUPPORTED getter doesn't self-lock against the still-active TX
+        // (see testCallbacksOnCommit for the full explanation).
+        assertTrue("afterBegin() must be called when TX begins on the SFSB",
+                bean.wasAfterBeginCalled().getValue());
 
         // beforeCompletion must NOT have been called on rollback
         assertTrue("beforeCompletion() must NOT be called on rollback",

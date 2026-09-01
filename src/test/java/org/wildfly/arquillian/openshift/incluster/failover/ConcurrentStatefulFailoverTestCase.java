@@ -1,7 +1,7 @@
 package org.wildfly.arquillian.openshift.incluster.failover;
 
 import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertNotEquals;
+import static org.junit.Assert.assertTrue;
 
 import java.util.concurrent.CompletableFuture;
 
@@ -21,9 +21,9 @@ import org.wildfly.arquillian.openshift.incluster.failover.bean.SlowStatefulIncr
 import org.wildfly.arquillian.openshift.profile.InClusterEjbAbstractTestCase;
 
 /**
- * Verifies SFSB failover with a slow bean: kills the pod while an invocation
- * is in flight and verifies that the counter state is preserved on the
- * failover node.
+ * Verifies SFSB behavior when a pod is killed mid-invocation under strict-routing
+ * proxy. The in-flight call fails, the proxy denies subsequent calls to the dead
+ * pod, and a fresh lookup after pod recovery restores service.
  */
 @RunWith(Arquillian.class)
 public class ConcurrentStatefulFailoverTestCase extends InClusterEjbAbstractTestCase {
@@ -34,6 +34,8 @@ public class ConcurrentStatefulFailoverTestCase extends InClusterEjbAbstractTest
         jar.addClasses(Incrementor.class, IncrementorBean.class, SlowStatefulIncrementorBean.class, Result.class);
         return serviceDescriptor(jar);
     }
+
+    private static final String NS = Constants.OPENSHIFT_NAMESPACE;
 
     @Test
     @OperateOnDeployment("client")
@@ -49,42 +51,49 @@ public class ConcurrentStatefulFailoverTestCase extends InClusterEjbAbstractTest
                 try {
                     Thread.sleep(2000);
                     System.out.println("Killing pod " + target + " mid-invocation");
-                    KubernetesHelper.deletePod(Constants.OPENSHIFT_NAMESPACE, target);
+                    KubernetesHelper.deletePod(NS, target);
                 } catch (Exception e) {
                     System.err.println("Failed to kill pod: " + e);
                 }
             });
 
             // SlowStatefulIncrementorBean.increment() sleeps 5s — pod gets killed at ~2s
-            Result<Integer> midFlightResult = null;
             try {
-                midFlightResult = bean.increment();
-                System.out.println("Mid-flight call succeeded on node: " + midFlightResult.getNode()
-                        + ", count=" + midFlightResult.getValue());
+                bean.increment();
+                System.out.println("Mid-flight call survived (pod killed after return)");
             } catch (Exception e) {
                 System.out.println("Mid-flight call failed (expected): " + e.getClass().getSimpleName());
             }
 
-            KubernetesHelper.waitForPodTermination(Constants.OPENSHIFT_NAMESPACE, target, 60_000);
+            KubernetesHelper.waitForPodTermination(NS, target, 60_000);
 
-            result = bean.increment();
-            String failoverTarget = result.getNode();
-            System.out.println("After failover: node=" + failoverTarget + ", count=" + result.getValue());
+            // Strict proxy: old bean holds dead-pod affinity — must fail-closed
+            boolean failClosed = false;
+            try {
+                bean.increment();
+            } catch (Exception e) {
+                failClosed = true;
+                System.out.println("Fail-closed as expected: " + e.getClass().getSimpleName());
+            }
+            assertTrue("Strict proxy must fail-closed when target pod is down", failClosed);
 
-            assertNotEquals("Bean did not failover to a different node", target, failoverTarget);
+            // Wait for pod recovery and archive redeploy
+            KubernetesHelper.waitForPodReady(NS, target, 120_000);
+            KubernetesHelper.redeployArchiveOnPod(NS, "service", "service.jar",
+                    target, PRINCIPAL, PASSWORD);
+            Thread.sleep(3_000);
 
-            int expectedCount = result.getValue();
-            for (int i = 0; i < 5; i++) {
-                result = bean.increment();
-                assertEquals("Counter not sequential after failover",
-                        ++expectedCount, result.getValue().intValue());
-                assertEquals("Affinity lost after failover", failoverTarget, result.getNode());
+            // Fresh lookup — new SFSB session
+            Incrementor freshBean = lookupIncrementor("SlowStatefulIncrementorBean", true);
+            try {
+                result = freshBean.increment();
+                assertEquals("New SFSB session starts at 1", 1, result.getValue().intValue());
+                System.out.println("Recovery target: " + result.getNode());
+            } finally {
+                try { freshBean.remove(); } catch (Exception ignored) {}
             }
         } finally {
-            try {
-                bean.remove();
-            } catch (Exception ignored) {
-            }
+            try { bean.remove(); } catch (Exception ignored) {}
         }
     }
 }

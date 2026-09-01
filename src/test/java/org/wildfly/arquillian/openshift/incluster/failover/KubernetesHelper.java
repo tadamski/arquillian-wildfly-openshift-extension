@@ -123,15 +123,30 @@ public class KubernetesHelper {
     }
 
     private static String extractJsonNumber(String json, String field) {
-        String marker = "\"" + field + "\":";
+        String marker = field.startsWith("\"") ? field + ":" : "\"" + field + "\":";
         int start = json.indexOf(marker);
         if (start < 0) return null;
         start += marker.length();
+        while (start < json.length() && json.charAt(start) == ' ') start++;
         int end = start;
         while (end < json.length() && Character.isDigit(json.charAt(end))) {
             end++;
         }
         return end > start ? json.substring(start, end) : null;
+    }
+
+    private static String extractJsonString(String json, String field) {
+        String marker = "\"" + field + "\":";
+        int start = json.indexOf(marker);
+        if (start < 0) return null;
+        start += marker.length();
+        while (start < json.length() && json.charAt(start) == ' ') start++;
+        if (start < json.length() && json.charAt(start) == '"') {
+            int begin = start + 1;
+            int end = json.indexOf('"', begin);
+            return end > begin ? json.substring(begin, end) : null;
+        }
+        return null;
     }
 
     public static void waitForPodReady(String namespace, String podName, long timeoutMs) throws Exception {
@@ -156,50 +171,68 @@ public class KubernetesHelper {
     public static void scaleStatefulSet(String namespace, String name, int replicas) throws Exception {
         String scalePath = String.format("/apis/apps/v1/namespaces/%s/statefulsets/%s/scale", namespace, name);
         log.info("Scaling StatefulSet " + name + " to " + replicas + " replicas");
-        HttpsURLConnection getConn = openConnection("GET", scalePath);
-        if (getConn.getResponseCode() != 200) {
-            throw new RuntimeException("Failed to get scale for " + name + ": HTTP " + getConn.getResponseCode());
+        for (int attempt = 0; attempt < 3; attempt++) {
+            HttpsURLConnection getConn = openConnection("GET", scalePath);
+            if (getConn.getResponseCode() != 200) {
+                throw new RuntimeException("Failed to get scale for " + name + ": HTTP " + getConn.getResponseCode());
+            }
+            String scaleBody = readResponseBody(getConn);
+            scaleBody = scaleBody.replaceFirst("\"replicas\":\\d+", "\"replicas\":" + replicas);
+            HttpsURLConnection putConn = openConnection("PUT", scalePath);
+            putConn.setRequestProperty("Content-Type", "application/json");
+            putConn.setDoOutput(true);
+            try (OutputStream os = putConn.getOutputStream()) {
+                os.write(scaleBody.getBytes(StandardCharsets.UTF_8));
+            }
+            int code = putConn.getResponseCode();
+            if (code == 409 && attempt < 2) {
+                log.info("Scale StatefulSet conflict (attempt " + attempt + "), retrying");
+                Thread.sleep(1_000);
+                continue;
+            }
+            if (code >= 400) {
+                throw new RuntimeException("Failed to scale " + name + ": HTTP " + code + " " + readResponseBody(putConn));
+            }
+            log.info("Scale StatefulSet response: " + code);
+            return;
         }
-        String scaleBody = readResponseBody(getConn);
-        scaleBody = scaleBody.replaceFirst("\"replicas\":\\d+", "\"replicas\":" + replicas);
-        HttpsURLConnection putConn = openConnection("PUT", scalePath);
-        putConn.setRequestProperty("Content-Type", "application/json");
-        putConn.setDoOutput(true);
-        try (OutputStream os = putConn.getOutputStream()) {
-            os.write(scaleBody.getBytes(StandardCharsets.UTF_8));
-        }
-        int code = putConn.getResponseCode();
-        if (code >= 400) {
-            throw new RuntimeException("Failed to scale " + name + ": HTTP " + code + " " + readResponseBody(putConn));
-        }
-        log.info("Scale StatefulSet response: " + code);
     }
 
     public static void scaleWildFlyServer(String namespace, String name, int replicas) throws Exception {
         String path = String.format("/apis/wildfly.org/v1alpha1/namespaces/%s/wildflyservers/%s", namespace, name);
         log.info("Scaling WildFlyServer " + name + " to " + replicas + " replicas");
-        HttpsURLConnection getConn = openConnection("GET", path);
-        if (getConn.getResponseCode() != 200) {
-            throw new RuntimeException("Failed to get WildFlyServer " + name + ": HTTP " + getConn.getResponseCode());
+        for (int attempt = 0; attempt < 3; attempt++) {
+            HttpsURLConnection getConn = openConnection("GET", path);
+            if (getConn.getResponseCode() != 200) {
+                throw new RuntimeException("Failed to get WildFlyServer " + name + ": HTTP " + getConn.getResponseCode());
+            }
+            String body = readResponseBody(getConn);
+            body = body.replaceFirst("\"replicas\":\\d+", "\"replicas\":" + replicas);
+            HttpsURLConnection putConn = openConnection("PUT", path);
+            putConn.setRequestProperty("Content-Type", "application/json");
+            putConn.setDoOutput(true);
+            try (OutputStream os = putConn.getOutputStream()) {
+                os.write(body.getBytes(StandardCharsets.UTF_8));
+            }
+            int code = putConn.getResponseCode();
+            if (code == 409 && attempt < 2) {
+                log.info("Scale WildFlyServer conflict (attempt " + attempt + "), retrying");
+                Thread.sleep(1_000);
+                continue;
+            }
+            if (code >= 400) {
+                throw new RuntimeException("Failed to scale WildFlyServer " + name + ": HTTP " + code + " " + readResponseBody(putConn));
+            }
+            log.info("Scale WildFlyServer response: " + code);
+            return;
         }
-        String body = readResponseBody(getConn);
-        body = body.replaceFirst("\"replicas\":\\d+", "\"replicas\":" + replicas);
-        HttpsURLConnection putConn = openConnection("PUT", path);
-        putConn.setRequestProperty("Content-Type", "application/json");
-        putConn.setDoOutput(true);
-        try (OutputStream os = putConn.getOutputStream()) {
-            os.write(body.getBytes(StandardCharsets.UTF_8));
-        }
-        int code = putConn.getResponseCode();
-        if (code >= 400) {
-            throw new RuntimeException("Failed to scale WildFlyServer " + name + ": HTTP " + code + " " + readResponseBody(putConn));
-        }
-        log.info("Scale WildFlyServer response: " + code);
     }
 
     public static void waitForStatefulSetReady(String namespace, String name, int expectedReplicas, long timeoutMs) throws Exception {
         log.info("Waiting for StatefulSet " + name + " to have " + expectedReplicas + " ready replicas");
         long deadline = System.currentTimeMillis() + timeoutMs;
+        long lastLog = 0;
+        int lastReady = -1;
         while (System.currentTimeMillis() < deadline) {
             String path = String.format("/apis/apps/v1/namespaces/%s/statefulsets/%s", namespace, name);
             HttpsURLConnection conn = openConnection("GET", path);
@@ -207,9 +240,37 @@ public class KubernetesHelper {
                 String body = readResponseBody(conn);
                 String readyStr = extractJsonNumber(body, "readyReplicas");
                 int ready = readyStr != null ? Integer.parseInt(readyStr) : 0;
+                String replicasStr = extractJsonNumber(body, "\"replicas\"");
                 if (ready >= expectedReplicas) {
                     log.info("StatefulSet " + name + " has " + ready + " ready replicas");
                     return;
+                }
+                long now = System.currentTimeMillis();
+                if (ready != lastReady || now - lastLog > 15_000) {
+                    long elapsed = (now - (deadline - timeoutMs)) / 1000;
+                    log.info("StatefulSet " + name + ": ready=" + ready
+                            + " spec.replicas=" + replicasStr
+                            + " (waiting for " + expectedReplicas + ", " + elapsed + "s elapsed)");
+                    // Check individual pod status for diagnostics
+                    for (int i = 0; i < expectedReplicas; i++) {
+                        String podPath = String.format("/api/v1/namespaces/%s/pods/%s-%d", namespace, name, i);
+                        try {
+                            HttpsURLConnection podConn = openConnection("GET", podPath);
+                            if (podConn.getResponseCode() == 200) {
+                                String podBody = readResponseBody(podConn);
+                                String phase = extractJsonString(podBody, "phase");
+                                String restartCount = extractJsonNumber(podBody, "restartCount");
+                                log.info("  " + name + "-" + i + ": phase=" + phase
+                                        + " restarts=" + restartCount);
+                            } else if (podConn.getResponseCode() == 404) {
+                                log.info("  " + name + "-" + i + ": not found (404)");
+                            }
+                        } catch (Exception e) {
+                            // ignore pod status check failures
+                        }
+                    }
+                    lastReady = ready;
+                    lastLog = now;
                 }
             }
             Thread.sleep(3000);
@@ -237,6 +298,24 @@ public class KubernetesHelper {
             Thread.sleep(3000);
         }
         throw new RuntimeException("Timed out waiting for StatefulSet " + name + " to scale down");
+    }
+
+    /**
+     * Single-shot read of a StatefulSet's {@code status.readyReplicas}.
+     * Returns 0 when the field is absent (no ready pods). Used to witness
+     * cross-pod recovery: while a crashed pod is restarting, readyReplicas
+     * drops below the spec size, so observing recovered data during that
+     * window attributes the recovery to a surviving peer.
+     */
+    public static int getReadyReplicas(String namespace, String name) throws Exception {
+        String path = String.format("/apis/apps/v1/namespaces/%s/statefulsets/%s", namespace, name);
+        HttpsURLConnection conn = openConnection("GET", path);
+        if (conn.getResponseCode() != 200) {
+            throw new RuntimeException("Failed to get StatefulSet " + name + ": HTTP " + conn.getResponseCode());
+        }
+        String body = readResponseBody(conn);
+        String readyStr = extractJsonNumber(body, "readyReplicas");
+        return readyStr != null ? Integer.parseInt(readyStr) : 0;
     }
 
     public static String getPodIp(String namespace, String podName) throws Exception {
@@ -398,7 +477,6 @@ public class KubernetesHelper {
 
     private static void deployArchiveOnPod(String podName, String archiveName, String archiveBase64,
             String namespace, String username, String password) throws Exception {
-        String podIp = getPodIp(namespace, podName);
         String deployJson = "{\"operation\":\"composite\",\"address\":[],\"steps\":["
                 + "{\"operation\":\"add\","
                 + "\"address\":[{\"deployment\":\"" + archiveName + "\"}],"
@@ -407,6 +485,10 @@ public class KubernetesHelper {
                 + "]}";
         for (int attempt = 0; attempt < 10; attempt++) {
             try {
+                String podIp = getPodIp(namespace, podName);
+                if (podIp == null) {
+                    throw new java.net.ConnectException("Pod IP not yet assigned for " + podName);
+                }
                 String result = managementQuery(podIp, deployJson, username, password);
                 log.info("Deployed " + archiveName + " on " + podName + ": " + result);
                 return;
@@ -415,6 +497,7 @@ public class KubernetesHelper {
                     log.info(archiveName + " already deployed on " + podName);
                     return;
                 } else if (e instanceof java.net.ConnectException
+                        || e instanceof java.net.UnknownHostException
                         || (e.getMessage() != null && (e.getMessage().contains("Connection refused")
                                 || e.getMessage().contains("503")
                                 || e.getMessage().contains("Service Unavailable")))) {

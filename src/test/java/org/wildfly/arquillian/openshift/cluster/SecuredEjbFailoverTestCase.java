@@ -1,8 +1,8 @@
 package org.wildfly.arquillian.openshift.cluster;
 
 import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertTrue;
 
 import org.jboss.arquillian.container.test.api.OperateOnDeployment;
 import org.jboss.arquillian.junit.Arquillian;
@@ -22,12 +22,14 @@ import org.wildfly.arquillian.openshift.api.WildFlyServerDescriptor;
 import org.wildfly.arquillian.openshift.incluster.http.bean.CallerIdentityBean;
 
 /**
- * Tests that the security authentication context survives pod failover. Verifies
- * the caller principal before killing a pod, then re-looks up the bean and confirms
- * the same principal is received on a different node after failover.
+ * Tests that the security authentication context works after pod recovery.
+ * Verifies the caller principal before killing a pod, then after pod recovery
+ * confirms the same principal is received via fresh lookup.
  */
 @RunWith(Arquillian.class)
 public class SecuredEjbFailoverTestCase extends InClusterEjbAbstractTestCase {
+
+    private static final String NS = Constants.OPENSHIFT_NAMESPACE;
 
     @Deployment(name = "service")
     public static WildFlyServerDescriptor service() {
@@ -54,15 +56,29 @@ public class SecuredEjbFailoverTestCase extends InClusterEjbAbstractTestCase {
         assertNotNull("Node should not be null", node1);
 
         System.out.println("Deleting pod " + node1);
-        KubernetesHelper.deletePod(Constants.OPENSHIFT_NAMESPACE, node1);
-        KubernetesHelper.waitForPodTermination(Constants.OPENSHIFT_NAMESPACE, node1, 60_000);
+        KubernetesHelper.deletePod(NS, node1);
+        KubernetesHelper.waitForPodTermination(NS, node1, 60_000);
 
+        // Strict proxy: old bean holds dead-pod affinity — must fail-closed
+        boolean failClosed = false;
+        try {
+            authContext.runCallable(bean::getCallerPrincipal);
+        } catch (Exception e) {
+            failClosed = true;
+            System.out.println("Fail-closed as expected: " + e.getClass().getSimpleName());
+        }
+        assertTrue("Strict proxy must fail-closed when target pod is down", failClosed);
+
+        // Wait for pod recovery and archive redeploy
+        KubernetesHelper.waitForPodReady(NS, node1, 120_000);
+        KubernetesHelper.redeployArchiveOnPod(NS, "service", "service.jar",
+                node1, PRINCIPAL, PASSWORD);
+        Thread.sleep(3_000);
+
+        // Fresh lookup — security context must work after pod recovery
         CallerIdentity bean2 = lookupCallerIdentity();
         String principal2 = authContext.runCallable(bean2::getCallerPrincipal);
-        String node2 = authContext.runCallable(bean2::getNodeName);
-
-        assertNotNull("Principal should not be null after failover", principal2);
-        assertEquals("Security context should survive failover", PRINCIPAL, principal2);
-        assertNotEquals("Should be on a different node after failover", node1, node2);
+        assertNotNull("Principal should not be null after recovery", principal2);
+        assertEquals("Security context must work after pod recovery", PRINCIPAL, principal2);
     }
 }

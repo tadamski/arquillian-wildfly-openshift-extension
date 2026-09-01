@@ -133,7 +133,7 @@ public class SecurityRejectionTestCase extends InClusterEjbAbstractTestCase {
                 Hashtable<String, String> table = new Hashtable<>();
                 table.put(Context.INITIAL_CONTEXT_FACTORY,
                         "org.wildfly.naming.client.WildFlyInitialContextFactory");
-                table.put(Context.PROVIDER_URL, "http://service-haproxy."
+                table.put(Context.PROVIDER_URL, "http://service-proxy."
                         + Constants.OPENSHIFT_NAMESPACE
                         + ".svc.cluster.local:8080/wildfly-services");
                 InitialContext ic = new InitialContext(table);

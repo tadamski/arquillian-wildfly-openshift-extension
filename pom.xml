@@ -30,7 +30,6 @@
         <version.apache.commons>1.26.1</version.apache.commons>
         <version.docker.java>3.5.1</version.docker.java>
         <version.fabric8>7.3.1</version.fabric8>
-        <version.helm.java>0.0.15</version.helm.java>
         <version.io.kubernetes>15.0.1</version.io.kubernetes>
         <version.javaee>8.0.1</version.javaee>
         <version.junit>4.13.2</version.junit>
@@ -160,11 +159,6 @@
             <groupId>org.yaml</groupId>
             <artifactId>snakeyaml</artifactId>
             <version>${version.snakeyaml}</version>
-        </dependency>
-        <dependency>
-            <groupId>com.marcnuri.helm-java</groupId>
-            <artifactId>helm-java</artifactId>
-            <version>${version.helm.java}</version>
         </dependency>
         <dependency>
             <groupId>org.slf4j</groupId>

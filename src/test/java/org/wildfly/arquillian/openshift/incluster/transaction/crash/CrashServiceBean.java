@@ -118,4 +118,18 @@ public class CrashServiceBean implements CrashRemote {
             throw new RuntimeException("JDBC getBarCount failed", e);
         }
     }
+
+    @Override
+    @TransactionAttribute(TransactionAttributeType.NEVER)
+    public void cleanupDatabase() {
+        log.info("cleanupDatabase: clearing foo and jbosststxtable on "
+                + System.getProperty("jboss.node.name"));
+        try (Connection conn = ds.getConnection()) {
+            conn.createStatement().executeUpdate("DELETE FROM foo");
+            conn.createStatement().executeUpdate(
+                    "DELETE FROM jbosststxtable WHERE 1=1");
+        } catch (SQLException e) {
+            log.warning("cleanupDatabase failed: " + e.getMessage());
+        }
+    }
 }

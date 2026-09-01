@@ -5,6 +5,14 @@ metadata:
 spec:
   replicas: 1
   applicationImage: image/teplate
+  # Strict-routing proxy provisioned by the operator (WFLY-22192, approach B). Replaces the
+  # testsuite's former Helm-installed HAProxy: the operator creates a <name>-proxy ConfigMap +
+  # Deployment + ClusterIP Service (port 8080) and injects -Djboss.node.name=$(POD_NAME) so the
+  # EJB-over-HTTP affinity token equals the pod name. idleTimeoutSeconds must be >= the server
+  # transaction timeout so long-running transactions are not severed mid-flight.
+  proxy:
+    enabled: true
+    idleTimeoutSeconds: 300
   storage:
     volumeClaimTemplate:
       spec:

@@ -11,5 +11,4 @@ public class Constants {
     public static String OPENSHIFT_PASSWORD = "developer";
     public static String OPENSHIFT_REGISTRY_USERNAME = "openshift";
     public static String OPENSHIFT_REGISTRY_URL = "default-route-openshift-image-registry.apps-crc.testing";
-    public static String HAPROXY_CHART = "haproxytech/haproxy";
 }

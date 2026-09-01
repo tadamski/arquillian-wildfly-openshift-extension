@@ -110,7 +110,8 @@ public abstract class InClusterEjbAbstractTestCase {
 
     /**
      * Creates an authenticated InitialContext pointing at the given service's
-     * HAProxy endpoint. All lookup helpers delegate to this method.
+     * operator-provisioned strict-routing proxy endpoint (&lt;service&gt;-proxy).
+     * All lookup helpers delegate to this method.
      */
     protected InitialContext createInitialContext(String serviceName) throws Exception {
         AuthenticationConfiguration authConfig = AuthenticationConfiguration.empty()
@@ -122,7 +123,7 @@ public abstract class InClusterEjbAbstractTestCase {
         return authContext.runCallable(() -> {
             Hashtable<String, String> table = new Hashtable<>();
             table.put(Context.INITIAL_CONTEXT_FACTORY, "org.wildfly.naming.client.WildFlyInitialContextFactory");
-            table.put(Context.PROVIDER_URL, "http://" + serviceName + "-haproxy." + Constants.OPENSHIFT_NAMESPACE
+            table.put(Context.PROVIDER_URL, "http://" + serviceName + "-proxy." + Constants.OPENSHIFT_NAMESPACE
                     + ".svc.cluster.local:8080/wildfly-services");
             table.put(Context.SECURITY_PRINCIPAL, PRINCIPAL);
             table.put(Context.SECURITY_CREDENTIALS, PASSWORD);
@@ -264,8 +265,10 @@ public abstract class InClusterEjbAbstractTestCase {
     }
 
     protected SessionSyncBeanRemote lookupSessionSyncBean() throws Exception {
-        InitialContext ic = createInitialContext("service");
-        return (SessionSyncBeanRemote) ic.lookup("java:service/SessionSyncBean!"
+        // SessionSynchronizationTestCase owns a dedicated single-replica "sessionsync" deployment
+        // (archive sessionsync.jar → module "sessionsync", proxy "sessionsync-proxy").
+        InitialContext ic = createInitialContext("sessionsync");
+        return (SessionSyncBeanRemote) ic.lookup("java:sessionsync/SessionSyncBean!"
                 + SessionSyncBeanRemote.class.getName() + "?stateful=true");
     }
 

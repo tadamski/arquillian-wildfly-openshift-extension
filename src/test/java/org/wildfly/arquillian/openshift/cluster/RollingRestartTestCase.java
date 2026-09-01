@@ -45,7 +45,21 @@ public class RollingRestartTestCase extends InClusterEjbAbstractTestCase {
     @Test
     @OperateOnDeployment("client")
     public void testServiceContinuityDuringRollingRestart() throws Exception {
-        Incrementor bean = lookupIncrementor("StatelessIncrementorBean", false);
+        Incrementor bean = null;
+        long initDeadline = System.currentTimeMillis() + 60_000;
+        while (System.currentTimeMillis() < initDeadline) {
+            try {
+                bean = lookupIncrementor("StatelessIncrementorBean", false);
+                bean.increment();
+                break;
+            } catch (Exception e) {
+                System.out.println("Waiting for service deployment to become available: " + e.getMessage());
+                Thread.sleep(5000);
+            }
+        }
+        if (bean == null) {
+            throw new RuntimeException("Service deployment not available after 60s");
+        }
 
         List<String> nodesBefore = new ArrayList<>();
         for (int i = 0; i < COUNT; i++) {

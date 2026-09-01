@@ -37,7 +37,7 @@ public class ClientBean implements Client {
     static public Object findServiceBean(String serviceName, String beanName) throws NamingException {
         Hashtable<String, String> table = new Hashtable<>();
         table.put(Context.INITIAL_CONTEXT_FACTORY, "org.wildfly.naming.client.WildFlyInitialContextFactory");
-        String providerUrl = "http://" + serviceName + "-haproxy." + Constants.OPENSHIFT_NAMESPACE
+        String providerUrl = "http://" + serviceName + "-proxy." + Constants.OPENSHIFT_NAMESPACE
                 + ".svc.cluster.local:8080/wildfly-services";
         table.put(Context.PROVIDER_URL, providerUrl);
         table.put(Context.SECURITY_PRINCIPAL, LocalTransactionTestCase.PRINCIPAL);
