@@ -134,8 +134,18 @@ public abstract class InClusterEjbAbstractTestCase {
     // ── Bean lookup helpers ──────────────────────────────────────────────────
 
     protected Incrementor lookupIncrementor(String beanName, boolean stateful) throws Exception {
-        InitialContext ic = createInitialContext("service");
-        String jndi = "java:service/" + beanName + "!" + Incrementor.class.getName();
+        return lookupIncrementor("service", beanName, stateful);
+    }
+
+    /**
+     * Same as {@link #lookupIncrementor(String, boolean)} but against a caller-specified
+     * deployment/proxy instead of the shared {@code service} one — for tests that own an
+     * isolated deployment (e.g. the affinity test) and must not depend on another class's
+     * provisioning/teardown of {@code service}.
+     */
+    protected Incrementor lookupIncrementor(String serviceName, String beanName, boolean stateful) throws Exception {
+        InitialContext ic = createInitialContext(serviceName);
+        String jndi = "java:" + serviceName + "/" + beanName + "!" + Incrementor.class.getName();
         if (stateful) {
             jndi += "?stateful=true";
         }

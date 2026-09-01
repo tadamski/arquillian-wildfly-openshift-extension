@@ -22,17 +22,30 @@ import org.wildfly.arquillian.openshift.incluster.failover.bean.StatefulIncremen
 import org.wildfly.arquillian.openshift.profile.InClusterEjbAbstractTestCase;
 
 /**
- * Mid-TX pod death must throw an exception — a transaction must NOT silently
- * failover to another pod, as that would violate ACID guarantees.
+ * Mid-TX pod death must NOT silently failover to another pod (that would violate
+ * ACID guarantees). The checkable strict-proxy (B2) property is on <em>node
+ * identity</em>, not merely "did an exception fly": a call after the target pod
+ * dies may legitimately throw, or — during the brief L4 health-detection window —
+ * still return on the correct-but-terminating node; the only violation is coming
+ * back on a <em>different</em> node.
+ *
+ * <p>Runs on its own {@code txaffinity} deployment, deliberately NOT the shared
+ * {@code service} one: the setup lookup must be reliable and not subject to
+ * another class's provisioning/teardown of {@code service}.
  */
 @RunWith(Arquillian.class)
 public class TransactionAffinityStatefulTestCase extends InClusterEjbAbstractTestCase {
 
-    @Deployment(name = "service")
+    private static final String DEPLOYMENT = "txaffinity";
+
+    @Deployment(name = "txaffinity")
     public static WildFlyServerDescriptor service() {
-        JavaArchive jar = ShrinkWrap.create(JavaArchive.class, "service.jar");
+        JavaArchive jar = ShrinkWrap.create(JavaArchive.class, DEPLOYMENT + ".jar");
         jar.addClasses(Incrementor.class, IncrementorBean.class, StatefulIncrementorBean.class, Result.class);
-        return serviceDescriptor(jar);
+        return new WildFlyServerDescriptor(jar)
+                .setReplicas(2)
+                .setPrincipal(PRINCIPAL)
+                .setPassword(PASSWORD);
     }
 
     private static final int COUNT = 10;
@@ -40,7 +53,7 @@ public class TransactionAffinityStatefulTestCase extends InClusterEjbAbstractTes
     @Test
     @OperateOnDeployment("client")
     public void testTxDoesNotFailover() throws Exception {
-        Incrementor sfsb = lookupIncrementor("StatefulIncrementorBean", true);
+        Incrementor sfsb = lookupIncrementor(DEPLOYMENT, "StatefulIncrementorBean", true);
         UserTransaction utx = lookupUserTransaction();
 
         try {
@@ -65,9 +78,16 @@ public class TransactionAffinityStatefulTestCase extends InClusterEjbAbstractTes
                 KubernetesHelper.waitForPodTermination(Constants.OPENSHIFT_NAMESPACE, target, 60_000);
 
                 try {
-                    sfsb.increment();
-                    throw new AssertionError(
-                            "Expected exception — TX must not silently failover to another pod");
+                    Result<Integer> afterKill = sfsb.increment();
+                    // The call returned instead of throwing. That is only acceptable if it came
+                    // back on the SAME (correct-but-terminating) node — the strict proxy may still
+                    // route to the owner during the ~2s L4 health-detection window. Returning on a
+                    // DIFFERENT node means the TX silently failed over: a B2 violation. This
+                    // assertion throws AssertionError (not caught below), failing the test hard.
+                    assertEquals("Mid-TX call after pod death must not silently failover to a"
+                            + " different node", target, afterKill.getNode());
+                    System.out.println("Mid-TX call returned on same (terminating) node: "
+                            + afterKill.getNode());
                 } catch (NoSuchEJBException expected) {
                     System.out.println("Got expected NoSuchEJBException mid-TX: " + expected.getMessage());
                 } catch (Exception expected) {

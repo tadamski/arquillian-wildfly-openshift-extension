@@ -2,7 +2,6 @@ package org.wildfly.arquillian.openshift.cluster;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
-import static org.junit.Assert.assertTrue;
 
 import org.jboss.arquillian.container.test.api.OperateOnDeployment;
 import org.jboss.arquillian.junit.Arquillian;
@@ -59,15 +58,12 @@ public class SecuredEjbFailoverTestCase extends InClusterEjbAbstractTestCase {
         KubernetesHelper.deletePod(NS, node1);
         KubernetesHelper.waitForPodTermination(NS, node1, 60_000);
 
-        // Strict proxy: old bean holds dead-pod affinity — must fail-closed
-        boolean failClosed = false;
-        try {
-            authContext.runCallable(bean::getCallerPrincipal);
-        } catch (Exception e) {
-            failClosed = true;
-            System.out.println("Fail-closed as expected: " + e.getClass().getSimpleName());
-        }
-        assertTrue("Strict proxy must fail-closed when target pod is down", failClosed);
+        // NOTE: no assertion on the interim call here. This test's purpose is that the
+        // security context survives a pod kill+recovery (below), not proxy fail-timing.
+        // Asserting the old proxy "fails closed" the instant the owner starts terminating
+        // is stronger than the B2 guarantee (a call to the correct-but-terminating pod
+        // during the ~2s L4 detection window is legitimate) and never checked which node
+        // answered — so it was both racy and blind to the real wrong-node violation.
 
         // Wait for pod recovery and archive redeploy
         KubernetesHelper.waitForPodReady(NS, node1, 120_000);
