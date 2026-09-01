@@ -244,9 +244,6 @@ public class WildFlyOpenShiftContainer implements DeployableContainer<WildFlyOpe
                 configureUsers(serverName, serverDescriptor.getPrincipal(), serverDescriptor.getPassword());
                 configureRecoveryAuthentication(serverName, serverDescriptor.getPrincipal(), serverDescriptor.getPassword());
             }
-            if (serverDescriptor.getReplicas() > 1) {
-                configureJGroupsTcpPing(serverName);
-            }
             return true;
         }
     }
@@ -428,9 +425,10 @@ public class WildFlyOpenShiftContainer implements DeployableContainer<WildFlyOpe
         xml = xml.replace(
                 "<coordinator-environment ",
                 "<coordinator-environment default-timeout=\"60\" ");
-        xml = xml.replace(
-                "${jboss.tx.node.id:1}",
-                "${env.HOSTNAME:1}");
+        // NOTE: the node-identifier is NOT rewritten here. The image ships the
+        // expression node-identifier="${jboss.tx.node.id:1}" and the operator injects
+        // -Djboss.tx.node.id=$(POD_NAME) (whenever recovery is not deactivated), so it
+        // resolves per-pod to the pod name — the customer path we want to exercise.
         xml = xml.replace(
                 "transactions-recovery-graceful-shutdown=\"ignore\"",
                 "recovery-listener=\"true\"");
@@ -460,7 +458,7 @@ public class WildFlyOpenShiftContainer implements DeployableContainer<WildFlyOpe
             }
         }
         Files.writeString(standaloneXml, xml, StandardCharsets.UTF_8);
-        log.info("Configured transaction timeout, unique node-identifier, recovery listener, and fast recovery scan for " + serverName);
+        log.info("Configured transaction timeout, recovery listener, and fast recovery scan for " + serverName);
     }
 
     private void configureJdbcTxStore(String serverName) throws IOException {
@@ -564,31 +562,6 @@ public class WildFlyOpenShiftContainer implements DeployableContainer<WildFlyOpe
         xml = xml.replace("<drivers>", xaDs + "<drivers>");
         Files.writeString(standaloneXml, xml, StandardCharsets.UTF_8);
         log.info("Replaced non-XA PostgreSQLDS with XA datasource (PGXADataSource) in " + serverName);
-    }
-
-    private void configureJGroupsTcpPing(String serverName) throws IOException {
-        Path standaloneXml = Path.of(serverName, "standalone", "configuration", "standalone.xml");
-        if (!Files.exists(standaloneXml)) {
-            return;
-        }
-        String xml = Files.readString(standaloneXml, StandardCharsets.UTF_8);
-        if (!xml.contains("jgroups")) {
-            return;
-        }
-        xml = xml.replace(
-                "<channel name=\"ee\" stack=\"udp\"",
-                "<channel name=\"ee\" stack=\"tcp\"");
-        xml = xml.replace(
-                "<socket-protocol type=\"MPING\" socket-binding=\"jgroups-mping\"/>",
-                "<protocol type=\"TCPPING\">\n" +
-                "                    <property name=\"initial_hosts\">${env.JGROUPS_INITIAL_HOSTS}</property>\n" +
-                "                    <property name=\"port_range\">0</property>\n" +
-                "                </protocol>");
-        xml = xml.replace(
-                "${jboss.bind.address.private:127.0.0.1}",
-                "${jboss.bind.address.private:${jboss.bind.address:0.0.0.0}}");
-        Files.writeString(standaloneXml, xml, StandardCharsets.UTF_8);
-        log.info("Configured JGroups TCP stack with TCPPING for Kubernetes discovery");
     }
 
     private GalleonProvisioningConfig buildGalleonConfig(GalleonBuilder galleonBuilder, Set<String> layersSet,
@@ -1162,18 +1135,6 @@ public class WildFlyOpenShiftContainer implements DeployableContainer<WildFlyOpe
         }
 
         List<Map<String, String>> envVars = new ArrayList<>(serverDescriptor.getSystemProperties());
-        if (serverDescriptor.getReplicas() > 1) {
-            StringBuilder initialHosts = new StringBuilder();
-            for (int i = 0; i < serverDescriptor.getReplicas(); i++) {
-                if (i > 0) initialHosts.append(",");
-                initialHosts.append(String.format("%s-%d.%s-headless.%s.svc.cluster.local[7600]",
-                        deploymentName, i, deploymentName, OPENSHIFT_NAMESPACE));
-            }
-            Map<String, String> jgroupsHosts = new HashMap<>();
-            jgroupsHosts.put("name", "JGROUPS_INITIAL_HOSTS");
-            jgroupsHosts.put("value", initialHosts.toString());
-            envVars.add(jgroupsHosts);
-        }
         // Point the JVM default Elytron authentication context at the server-level wildfly-config.xml
         // (written by configureRecoveryAuthentication) so the global Narayana recovery thread has an
         // outbound identity. Only relevant when the server configures users.

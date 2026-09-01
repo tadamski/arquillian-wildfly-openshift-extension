@@ -27,9 +27,11 @@ import org.wildfly.arquillian.openshift.incluster.failover.bean.IncrementorBean;
  * Verifies the transaction-subsystem preconditions that any StatefulSet-based
  * recovery depends on:
  * <ul>
- *   <li>each pod has a unique {@code node-identifier} (derived per-pod from
- *       {@code env.HOSTNAME}), so the TX manager can attribute in-doubt
- *       branches to the pod that owns them; and</li>
+ *   <li>each pod has a unique {@code node-identifier} (the operator injects
+ *       {@code -Djboss.tx.node.id=$(POD_NAME)}, which the image's
+ *       {@code ${jboss.tx.node.id:1}} expression resolves to the pod name), so
+ *       the TX manager can attribute in-doubt branches to the pod that owns
+ *       them; and</li>
  *   <li>the (default, file-based) object store is relative to
  *       {@code jboss.server.data.dir}, i.e. it lives on the pod's persistent
  *       PVC and survives a restart.</li>
