@@ -4,9 +4,11 @@
     xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/maven-v4_0_0.xsd">
 
     <modelVersion>4.0.0</modelVersion>
-    <groupId>org.wildfly.arquillian</groupId>
-    <artifactId>arquillian-wildfly-openshift-extension</artifactId>
+    <groupId>org.wildfly</groupId>
+    <artifactId>wildfly-cloud-ejb-conformance</artifactId>
     <version>1.0.0.Final-SNAPSHOT</version>
+    <name>WildFly Cloud EJB Conformance Suite</name>
+    <description>Conformance test suite for EJB-over-HTTP on WildFly in cloud/OpenShift topologies.</description>
 
     <parent>
         <groupId>org.jboss</groupId>

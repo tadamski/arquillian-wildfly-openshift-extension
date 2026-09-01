@@ -1,1 +1,1 @@
-org.wildfly.arquillian.openshift.WildFlyOpenShiftArquillianExtension
+org.wildfly.cloud.ejb.arquillian.CloudArquillianExtension
