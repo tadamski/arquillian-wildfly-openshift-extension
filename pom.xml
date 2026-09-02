@@ -201,8 +201,8 @@
         <!--
           in-cluster profile (default)
           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-          Runs the full in-cluster test suite: cluster/, incluster/, external/, profile/.
-          Tests in remote/ejb/ are excluded — they require an outside-cluster JVM and
+          Runs the full in-cluster test suite: incluster/, profile/.
+          Tests in outsidecluster/ are excluded — they require an outside-cluster JVM and
           a reachable OpenShift Route, not the in-cluster test-executor sidecar.
 
           Activate explicitly:  mvn test -P in-cluster
@@ -230,7 +230,7 @@
                                 <configuration>
                                     <testFailureIgnore>true</testFailureIgnore>
                                     <excludes>
-                                        <exclude>**/ejb/outsidecluster/**TestCase.java</exclude>
+                                        <exclude>**/outsidecluster/**TestCase.java</exclude>
                                         <exclude>**/DnrCleanupTestCase.java</exclude>
                                         <exclude>**/RollingRestartTestCase.java</exclude>
                                         <exclude>**/TxRecoveryTestCase.java</exclude>
@@ -264,7 +264,7 @@
 
         <!--
           outside-cluster profile:
-          Runs only the tests in remote/ (remote/ejb/ and remote/OutsideClusterInvocationTestCase).
+          Runs only the tests in outsidecluster/ (outsidecluster.transaction, .stateful, .security, .async, .singleton, .ejb, .rest).
           The test JVM is outside the OpenShift cluster; it reaches the service through
           an OpenShift Route.
 
@@ -290,7 +290,7 @@
                         <configuration>
                             <includes>
                                 <!-- Only outside-cluster tests -->
-                                <include>**/ejb/outsidecluster/**TestCase.java</include>
+                                <include>**/outsidecluster/**TestCase.java</include>
                             </includes>
                             <systemPropertyVariables>
                                 <!-- Point Elytron client at the remote config so that

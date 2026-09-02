@@ -17,30 +17,30 @@ import org.junit.runner.RunWith;
 import org.wildfly.cloud.ejb.arquillian.api.Constants;
 import org.wildfly.cloud.ejb.arquillian.api.WildFlyServerDescriptor;
 import org.jboss.shrinkwrap.api.asset.StringAsset;
-import org.wildfly.cloud.ejb.conformance.cluster.bean.AppExceptionThrowerRemote;
-import org.wildfly.cloud.ejb.conformance.cluster.bean.AsyncEchoRemote;
-import org.wildfly.cloud.ejb.conformance.cluster.bean.BackendEchoRemote;
-import org.wildfly.cloud.ejb.conformance.cluster.bean.BmtRemote;
-import org.wildfly.cloud.ejb.conformance.cluster.bean.ContextDataEcho;
-import org.wildfly.cloud.ejb.conformance.cluster.bean.ContextDataInterceptor;
-import org.wildfly.cloud.ejb.conformance.cluster.bean.ExceptionThrower;
-import org.wildfly.cloud.ejb.conformance.cluster.bean.ForwardingRemote;
-import org.wildfly.cloud.ejb.conformance.cluster.bean.LockingSingletonRemote;
-import org.wildfly.cloud.ejb.conformance.cluster.bean.MandatoryCounter;
-import org.wildfly.cloud.ejb.conformance.cluster.bean.NeverTxBeanRemote;
-import org.wildfly.cloud.ejb.conformance.cluster.bean.PassivationRemote;
-import org.wildfly.cloud.ejb.conformance.cluster.bean.RemovableRemote;
-import org.wildfly.cloud.ejb.conformance.cluster.bean.RequiresNewCounterRemote;
-import org.wildfly.cloud.ejb.conformance.cluster.bean.RollbackAppException;
-import org.wildfly.cloud.ejb.conformance.cluster.bean.RollbackMarkerRemote;
-import org.wildfly.cloud.ejb.conformance.cluster.bean.SecuredBeanRemote;
-import org.wildfly.cloud.ejb.conformance.cluster.bean.SessionSyncBeanRemote;
-import org.wildfly.cloud.ejb.conformance.cluster.bean.SingletonCounterRemote;
-import org.wildfly.cloud.ejb.conformance.cluster.bean.SyncCounter;
-import org.wildfly.cloud.ejb.conformance.cluster.bean.TestAppException;
-import org.wildfly.cloud.ejb.conformance.cluster.bean.TimeoutStatefulRemote;
-import org.wildfly.cloud.ejb.conformance.cluster.bean.TransactionCheckerRemote;
-import org.wildfly.cloud.ejb.conformance.cluster.bean.TxProbeRemote;
+import org.wildfly.cloud.ejb.conformance.incluster.bean.AppExceptionThrowerRemote;
+import org.wildfly.cloud.ejb.conformance.incluster.bean.AsyncEchoRemote;
+import org.wildfly.cloud.ejb.conformance.incluster.bean.BackendEchoRemote;
+import org.wildfly.cloud.ejb.conformance.incluster.bean.BmtRemote;
+import org.wildfly.cloud.ejb.conformance.incluster.bean.ContextDataEcho;
+import org.wildfly.cloud.ejb.conformance.incluster.bean.ContextDataInterceptor;
+import org.wildfly.cloud.ejb.conformance.incluster.bean.ExceptionThrower;
+import org.wildfly.cloud.ejb.conformance.incluster.bean.ForwardingRemote;
+import org.wildfly.cloud.ejb.conformance.incluster.bean.LockingSingletonRemote;
+import org.wildfly.cloud.ejb.conformance.incluster.bean.MandatoryCounter;
+import org.wildfly.cloud.ejb.conformance.incluster.bean.NeverTxBeanRemote;
+import org.wildfly.cloud.ejb.conformance.incluster.bean.PassivationRemote;
+import org.wildfly.cloud.ejb.conformance.incluster.bean.RemovableRemote;
+import org.wildfly.cloud.ejb.conformance.incluster.bean.RequiresNewCounterRemote;
+import org.wildfly.cloud.ejb.conformance.incluster.bean.RollbackAppException;
+import org.wildfly.cloud.ejb.conformance.incluster.bean.RollbackMarkerRemote;
+import org.wildfly.cloud.ejb.conformance.incluster.bean.SecuredBeanRemote;
+import org.wildfly.cloud.ejb.conformance.incluster.bean.SessionSyncBeanRemote;
+import org.wildfly.cloud.ejb.conformance.incluster.bean.SingletonCounterRemote;
+import org.wildfly.cloud.ejb.conformance.incluster.bean.SyncCounter;
+import org.wildfly.cloud.ejb.conformance.incluster.bean.TestAppException;
+import org.wildfly.cloud.ejb.conformance.incluster.bean.TimeoutStatefulRemote;
+import org.wildfly.cloud.ejb.conformance.incluster.bean.TransactionCheckerRemote;
+import org.wildfly.cloud.ejb.conformance.incluster.bean.TxProbeRemote;
 import org.wildfly.cloud.ejb.conformance.incluster.failover.bean.Incrementor;
 import org.wildfly.cloud.ejb.conformance.incluster.failover.bean.Result;
 import org.wildfly.cloud.ejb.conformance.incluster.http.bean.CallerIdentity;
@@ -66,7 +66,7 @@ public abstract class InClusterEjbAbstractTestCase {
         WebArchive war = ShrinkWrap.create(WebArchive.class, "client.war");
         war.addPackages(false,
                 "org.wildfly.cloud.ejb.conformance.profile",
-                "org.wildfly.cloud.ejb.conformance.cluster",
+                "org.wildfly.cloud.ejb.conformance.incluster.bean",
                 "org.wildfly.cloud.ejb.conformance.incluster.failover",
                 "org.wildfly.cloud.ejb.conformance.incluster.transaction.affinity");
         war.addClasses(Incrementor.class, Result.class);
