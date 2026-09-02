@@ -222,6 +222,19 @@
                             <systemPropertyVariables>
                                 <wildfly.client.config>${project.build.testOutputDirectory}/wildfly-config.xml</wildfly.client.config>
                             </systemPropertyVariables>
+                            <!-- Plugin-level excludes apply to ALL executions in this profile.
+                                 Outsidecluster tests require an outside-cluster JVM + Route; the
+                                 destructive-tests execution overrides these with its own <includes>. -->
+                            <excludes>
+                                <exclude>**/outsidecluster/**TestCase.java</exclude>
+                                <exclude>**/DnrCleanupTestCase.java</exclude>
+                                <exclude>**/RollingRestartTestCase.java</exclude>
+                                <exclude>**/TxRecoveryTestCase.java</exclude>
+                                <exclude>**/FileStoreRecoveryLimitationTestCase.java</exclude>
+                                <exclude>**/JdbcTxStoreRecoveryTestCase.java</exclude>
+                                <exclude>**/JpaCrashRecoveryTestCase.java</exclude>
+                            </excludes>
+                            <testFailureIgnore>true</testFailureIgnore>
                         </configuration>
                         <executions>
                             <!-- Group 1: Non-destructive + pod-killing tests (run first on clean cluster) -->
@@ -229,15 +242,6 @@
                                 <id>default-test</id>
                                 <configuration>
                                     <testFailureIgnore>true</testFailureIgnore>
-                                    <excludes>
-                                        <exclude>**/outsidecluster/**TestCase.java</exclude>
-                                        <exclude>**/DnrCleanupTestCase.java</exclude>
-                                        <exclude>**/RollingRestartTestCase.java</exclude>
-                                        <exclude>**/TxRecoveryTestCase.java</exclude>
-                                        <exclude>**/FileStoreRecoveryLimitationTestCase.java</exclude>
-                                        <exclude>**/JdbcTxStoreRecoveryTestCase.java</exclude>
-                                        <exclude>**/JpaCrashRecoveryTestCase.java</exclude>
-                                    </excludes>
                                 </configuration>
                             </execution>
                             <!-- Group 2: Cluster-wide destructive + recovery tests (run last) -->
