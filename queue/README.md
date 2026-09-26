@@ -337,7 +337,7 @@ Update this table as tasks complete.
 | # | Task | Status |
 |---|---|---|
 | 00 | Helm chart for the static strict-routing proxy | done |
-| 01 | Wire the testsuite to the Helm proxy | not started |
+| 01 | Wire the testsuite to the Helm proxy | done |
 | 02 | **GATE 1** — conformance green with static proxy | not started |
 | 02a | **DESIGN** — invariant enforcement without a controller | not started |
 | 03 | Helm chart: StatefulSet + services | not started |

@@ -93,11 +93,16 @@ public class CloudWildFlyContainer implements DeployableContainer<WildFlyOpenShi
 
     private static final Logger log = Logger.getLogger(CloudWildFlyContainer.class.getName());
 
+    /** Path to the wildfly-strict-proxy Helm chart (relative to the project root). */
+    private static final String PROXY_CHART_PATH = "helm/wildfly-strict-proxy";
+
     private static final Set<String> pushedImages = ConcurrentHashMap.newKeySet();
     private static final Set<String> usersConfigured = ConcurrentHashMap.newKeySet();
     private static final Set<String> executorDeployed = ConcurrentHashMap.newKeySet();
     private static final Set<String> routeTimeoutSet = ConcurrentHashMap.newKeySet();
     private static final Set<String> yamlGenerated = ConcurrentHashMap.newKeySet();
+    /** Proxy releases installed by this JVM; used to guard against double-installs and leak-free teardown. */
+    private static final Set<String> proxyInstalled = ConcurrentHashMap.newKeySet();
     private static volatile boolean rbacConfigured = false;
 
     private final GalleonBuilder galleonBuilder;
@@ -820,7 +825,7 @@ public class CloudWildFlyContainer implements DeployableContainer<WildFlyOpenShi
                 // kube_dns (hold valid 10s), so a recycled pod is picked up automatically. Restart
                 // the proxy pods anyway so the new IPs are in effect deterministically before tests
                 // reconnect, rather than waiting out the DNS hold window.
-                log.info("Restarting operator proxy to pick up new pod IP addresses");
+                log.info("Restarting Helm proxy to pick up new pod IP addresses");
                 client.pods().inNamespace(OPENSHIFT_NAMESPACE)
                         .withLabel("app.kubernetes.io/name", deploymentName + "-proxy")
                         .withLabel("wildfly.org/component", "strict-routing-proxy")
@@ -832,12 +837,19 @@ public class CloudWildFlyContainer implements DeployableContainer<WildFlyOpenShi
             // to support volume mounting in the StatefulSet
         }
 
-        // The operator provisions the strict-routing proxy (<name>-proxy) and repoints the Route at it
-        // when spec.proxy.enabled is set; the testsuite no longer installs its own HAProxy. Wait for the
-        // proxy to be ready so in-cluster JNDI lookups against <name>-proxy resolve immediately.
-        try (OpenShiftClient proxyClient = new KubernetesClientBuilder().withConfig(openShiftConfig).build()
-                .adapt(OpenShiftClient.class)) {
-            waitForProxyReady(proxyClient, deploymentName);
+        // The "client" deployment is the Arquillian test executor — it does not need a strict-routing
+        // proxy, and its Route must stay pointing at the application Service so the harness can reach it.
+        // All other deployments (service, backend, sessionsync, …) get a Helm-managed proxy.
+        if (!"client".equals(deploymentName)) {
+            // Install the Helm-managed strict-routing proxy before waiting for it to be ready.
+            // The operator no longer provisions the proxy (spec.proxy.enabled: false in operator-template.yaml).
+            // deployProxy is idempotent: a second call for the same release name is a no-op.
+            deployProxy(deploymentName, serverDescriptor.getReplicas());
+
+            try (OpenShiftClient proxyClient = new KubernetesClientBuilder().withConfig(openShiftConfig).build()
+                    .adapt(OpenShiftClient.class)) {
+                waitForProxyReady(proxyClient, deploymentName);
+            }
         }
         setRouteTimeout(deploymentName);
         // Verify the data path from the client pod to this service's proxy.
@@ -883,6 +895,10 @@ public class CloudWildFlyContainer implements DeployableContainer<WildFlyOpenShi
 
     private void tearDownDeployment(OpenShiftClient client, String deploymentName, int replicas,
             boolean deleteHashFiles) {
+        // Uninstall the Helm-managed proxy before tearing down the WildFly pods.  The operator no
+        // longer garbage-collects the proxy via CR deletion, so an explicit uninstall is required.
+        // A leaked release would be picked up by the next test run and produce baffling results.
+        undeployProxy(deploymentName);
         try {
             client.genericKubernetesResources("wildfly.org/v1alpha1", "WildFlyServer")
                     .inNamespace(OPENSHIFT_NAMESPACE).withName(deploymentName).delete();
@@ -924,28 +940,126 @@ public class CloudWildFlyContainer implements DeployableContainer<WildFlyOpenShi
         log.info("Teardown complete for deployment " + deploymentName);
     }
 
+    /**
+     * Patches the OpenShift Route for {@code deploymentName} so that it:
+     * <ol>
+     *   <li>Targets the <em>proxy</em> Service ({@code <name>-proxy}) rather than the application
+     *       Service. With {@code spec.proxy.enabled: false} the operator points the Route at the
+     *       application Service, which bypasses the strict-routing proxy entirely — that is a silent
+     *       B2 hole where outside-cluster tests pass for the wrong reason.</li>
+     *   <li>Sets {@code haproxy.router.openshift.io/timeout} to match {@code idleTimeoutSeconds}
+     *       (300 s) so long-running transactions are not severed mid-flight by the OpenShift router.</li>
+     * </ol>
+     */
     private void setRouteTimeout(String deploymentName) {
         if (!routeTimeoutSet.add(deploymentName)) {
             return;
         }
+        // The "client" deployment is the Arquillian test executor — its Route must stay pointing at
+        // the application Service (client-loadbalancer) so the harness HTTP executor can reach it.
+        // Only repoint non-client deployments to their strict-routing proxy Service.
+        boolean repoint = !"client".equals(deploymentName);
+        String proxyServiceName = deploymentName + "-proxy";
         try (OpenShiftClient client = new KubernetesClientBuilder().withConfig(openShiftConfig).build()
                 .adapt(OpenShiftClient.class)) {
             String routeName = deploymentName + "-route";
             for (int i = 0; i < 30; i++) {
                 var route = client.routes().inNamespace(OPENSHIFT_NAMESPACE).withName(routeName).get();
                 if (route != null) {
+                    if (repoint) {
+                        // Repoint to the proxy Service — the operator leaves it on the app Service when
+                        // proxy.enabled: false, which would bypass strict routing for outside-cluster tests.
+                        route.getSpec().getTo().setName(proxyServiceName);
+                    }
                     route.getMetadata().getAnnotations()
                             .put("haproxy.router.openshift.io/timeout", "300s");
                     client.routes().inNamespace(OPENSHIFT_NAMESPACE).withName(routeName)
                             .patch(route);
-                    log.info("Set route timeout to 300s for " + routeName);
+                    log.info("Route " + routeName + (repoint ? " repointed to " + proxyServiceName : "") + " timeout=300s");
                     return;
                 }
                 Thread.sleep(1000);
             }
-            log.warning("Route " + routeName + " not found — timeout not set");
+            log.warning("Route " + routeName + " not found — timeout and repoint not applied");
         } catch (Exception e) {
-            log.warning("Could not set route timeout: " + e.getMessage());
+            log.warning("Could not set route timeout/repoint: " + e.getMessage());
+        }
+    }
+
+    /**
+     * Installs the wildfly-strict-proxy Helm chart for {@code deploymentName}.
+     * <p>
+     * The release name equals the proxy Service name ({@code <deploymentName>-proxy}) so a
+     * plain {@code helm uninstall} in teardown is sufficient. Using {@code helm} as a subprocess
+     * rather than re-adding a {@code helm-java} dependency keeps the build graph simple — the old
+     * code that motivated the dependency was removed in commit 31a107a and the subprocess is a
+     * one-liner that maps exactly to what a human would type.
+     * <p>
+     * {@code --set maxReplicas} is at least the descriptor's replica count and at least 10, giving
+     * room for future scale-up within a test run without needing a chart re-install.
+     *
+     * @param deploymentName the WildFly deployment name (e.g. {@code service}, {@code backend})
+     * @param replicas       the current replica count (used to floor-cap maxReplicas)
+     */
+    private void deployProxy(String deploymentName, int replicas) {
+        String releaseName = deploymentName + "-proxy";
+        if (!proxyInstalled.add(releaseName)) {
+            log.info("Proxy release " + releaseName + " already installed — skipping");
+            return;
+        }
+        int maxReplicas = Math.max(10, replicas);
+        String headlessService = deploymentName + "-headless";
+        log.info("Installing proxy chart for " + deploymentName + " (maxReplicas=" + maxReplicas + ")");
+        // upgrade --install is idempotent: installs on first call, upgrades if a stale release from
+        // a previous aborted run is already present.  This eliminates the uninstall/install race that
+        // caused "cannot reuse a name that is still in use" when a prior run left a deployed release.
+        runHelm("upgrade", "--install", releaseName, PROXY_CHART_PATH,
+                "--namespace", OPENSHIFT_NAMESPACE,
+                "--set", "deploymentName=" + deploymentName,
+                "--set", "headlessService=" + headlessService,
+                "--set", "maxReplicas=" + maxReplicas,
+                "--set", "namespace=" + OPENSHIFT_NAMESPACE,
+                "--wait", "--timeout", "120s");
+        log.info("Proxy chart installed for " + deploymentName);
+    }
+
+    /**
+     * Uninstalls the wildfly-strict-proxy Helm release for {@code deploymentName}.
+     * The operator no longer garbage-collects the proxy via CR deletion, so explicit uninstall
+     * is required to prevent a leaked release from being picked up by the next test run.
+     */
+    private void undeployProxy(String deploymentName) {
+        String releaseName = deploymentName + "-proxy";
+        if (!proxyInstalled.remove(releaseName)) {
+            // Not installed by us in this JVM — nothing to do
+            return;
+        }
+        log.info("Uninstalling proxy chart release " + releaseName);
+        try {
+            runHelm("uninstall", "--namespace", OPENSHIFT_NAMESPACE, "--ignore-not-found", releaseName);
+        } catch (Exception e) {
+            log.warning("Could not uninstall proxy release " + releaseName + ": " + e.getMessage());
+        }
+    }
+
+    /**
+     * Runs {@code helm} with the given arguments. Throws {@link RuntimeException} if helm exits
+     * non-zero or cannot be invoked.
+     */
+    private void runHelm(String... args) {
+        String[] cmd = new String[args.length + 1];
+        cmd[0] = "helm";
+        System.arraycopy(args, 0, cmd, 1, args.length);
+        try {
+            ProcessBuilder pb = new ProcessBuilder(cmd);
+            pb.inheritIO();
+            Process p = pb.start();
+            int exit = p.waitFor();
+            if (exit != 0) {
+                throw new RuntimeException("helm exited " + exit);
+            }
+        } catch (IOException | InterruptedException e) {
+            throw new RuntimeException("helm invocation failed: " + e.getMessage(), e);
         }
     }
 
@@ -1134,19 +1248,55 @@ public class CloudWildFlyContainer implements DeployableContainer<WildFlyOpenShi
             specMap.put("deactivateTransactionRecovery", true);
         }
 
-        List<Map<String, String>> envVars = new ArrayList<>(serverDescriptor.getSystemProperties());
+        // envVars is typed as List<Map<String,String>> for the common case but SnakeYAML only sees
+        // Map at runtime, so the downward-API entry (which needs nested maps) is safe to add as a
+        // raw Map<String,Object> via the unchecked cast — the type parameter is erased at runtime.
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> envVars = (List<Map<String, Object>>) (List<?>) new ArrayList<>(serverDescriptor.getSystemProperties());
+
+        // Inject POD_NAME from the downward API so the node-name option below can reference it.
+        // The operator previously did this automatically when spec.proxy.enabled: true; task 01
+        // takes it over explicitly because proxy.enabled is now false (Helm installs the proxy).
+        Map<String, Object> podNameEnv = new HashMap<>();
+        podNameEnv.put("name", "POD_NAME");
+        Map<String, Object> valueFrom = new HashMap<>();
+        Map<String, Object> fieldRef = new HashMap<>();
+        fieldRef.put("fieldPath", "metadata.name");
+        valueFrom.put("fieldRef", fieldRef);
+        podNameEnv.put("valueFrom", valueFrom);
+        envVars.add(podNameEnv);
+
+        // Append -Djboss.node.name=$(POD_NAME) to JAVA_OPTS_APPEND, merging with any existing value
+        // so descriptors that already set JAVA_OPTS_APPEND (e.g. recovery authentication) keep theirs.
+        // The affinity token in EJB-over-HTTP equals jboss.node.name, so every pod must report a
+        // distinct name — without this injection all pods default to node.name=1 and routing breaks.
+        String nodeNameOpt = "-Djboss.node.name=$(POD_NAME)";
+        @SuppressWarnings("unchecked")
+        Map<String, Object> existingNodeName = (Map<String, Object>) (Map<?,?>) envVars.stream()
+                .filter(e -> "JAVA_OPTS_APPEND".equals(e.get("name")))
+                .findFirst().orElse(null);
+        if (existingNodeName != null) {
+            existingNodeName.put("value", (existingNodeName.get("value") + " " + nodeNameOpt).trim());
+        } else {
+            Map<String, Object> javaOpts = new HashMap<>();
+            javaOpts.put("name", "JAVA_OPTS_APPEND");
+            javaOpts.put("value", nodeNameOpt);
+            envVars.add(javaOpts);
+        }
+
         // Point the JVM default Elytron authentication context at the server-level wildfly-config.xml
         // (written by configureRecoveryAuthentication) so the global Narayana recovery thread has an
         // outbound identity. Only relevant when the server configures users.
         if (serverDescriptor.getPrincipal() != null && serverDescriptor.getPassword() != null) {
             String configUrlOpt = "-Dwildfly.config.url=file:/opt/wildfly/standalone/configuration/wildfly-config.xml";
-            Map<String, String> existing = envVars.stream()
+            @SuppressWarnings("unchecked")
+            Map<String, Object> existing = (Map<String, Object>) (Map<?,?>) envVars.stream()
                     .filter(e -> "JAVA_OPTS_APPEND".equals(e.get("name")))
                     .findFirst().orElse(null);
             if (existing != null) {
                 existing.put("value", (existing.get("value") + " " + configUrlOpt).trim());
             } else {
-                Map<String, String> javaOpts = new HashMap<>();
+                Map<String, Object> javaOpts = new HashMap<>();
                 javaOpts.put("name", "JAVA_OPTS_APPEND");
                 javaOpts.put("value", configUrlOpt);
                 envVars.add(javaOpts);
@@ -1160,7 +1310,7 @@ public class CloudWildFlyContainer implements DeployableContainer<WildFlyOpenShi
             if (Files.exists(localArchive) && Files.size(localArchive) < 900_000) {
                 String cmName = deploymentName + "-archive";
                 specMap.put("configMaps", List.of(cmName));
-                Map<String, String> archiveDirEnv = new HashMap<>();
+                Map<String, Object> archiveDirEnv = new HashMap<>();
                 archiveDirEnv.put("name", "CONFIGMAP_ARCHIVE_DIR");
                 archiveDirEnv.put("value", "/etc/configmaps/" + cmName);
                 envVars.add(archiveDirEnv);
@@ -1231,6 +1381,8 @@ public class CloudWildFlyContainer implements DeployableContainer<WildFlyOpenShi
             return;
         }
         log.info("Scaling down " + deploymentName + " to free cluster resources (preserving Services)");
+        // Uninstall the proxy before scaling down so no stale release leaks into the next test.
+        undeployProxy(deploymentName);
         try (OpenShiftClient client = new KubernetesClientBuilder().withConfig(openShiftConfig).build()
                 .adapt(OpenShiftClient.class)) {
             scaleDownDeployment(client, deploymentName, serverDescriptor.getReplicas());

@@ -5,13 +5,14 @@ metadata:
 spec:
   replicas: 1
   applicationImage: image/teplate
-  # Strict-routing proxy provisioned by the operator (WFLY-22192, approach B). Replaces the
-  # testsuite's former Helm-installed HAProxy: the operator creates a <name>-proxy ConfigMap +
-  # Deployment + ClusterIP Service (port 8080) and injects -Djboss.node.name=$(POD_NAME) so the
-  # EJB-over-HTTP affinity token equals the pod name. idleTimeoutSeconds must be >= the server
-  # transaction timeout so long-running transactions are not severed mid-flight.
+  # Strict-routing proxy is now Helm-installed by the testsuite (task 01, helm/wildfly-strict-proxy).
+  # The operator's proxy is disabled so it does not create a competing <name>-proxy Deployment/Service.
+  # -Djboss.node.name=$(POD_NAME) is injected via spec.env below (see CloudWildFlyContainer#generateOperatorYaml)
+  # because the operator only injects it when proxy.enabled: true.
+  # idleTimeoutSeconds is kept so the Route annotation can read the right timeout value.
+  # Task 07 removes this entire block when the operator is removed in Phase B.
   proxy:
-    enabled: true
+    enabled: false
     idleTimeoutSeconds: 300
   storage:
     volumeClaimTemplate:
