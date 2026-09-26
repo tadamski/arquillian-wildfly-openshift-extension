@@ -1,0 +1,18 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "wildfly-strict-proxy.fullname" . }}
+  namespace: {{ include "wildfly-strict-proxy.namespace" . }}
+  labels:
+    app.kubernetes.io/name: {{ include "wildfly-strict-proxy.fullname" . }}
+    wildfly.org/component: strict-routing-proxy
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: {{ include "wildfly-strict-proxy.fullname" . }}
+    wildfly.org/component: strict-routing-proxy
+  ports:
+    - name: http
+      port: {{ .Values.backendPort }}
+      targetPort: {{ .Values.backendPort }}
+      protocol: TCP

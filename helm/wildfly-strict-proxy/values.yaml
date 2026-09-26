@@ -1,0 +1,39 @@
+# Default values for wildfly-strict-proxy.
+# This is a YAML-formatted file.
+
+# Name of the WildFly deployment (e.g. "service", "backend", "sessionsync", "client")
+deploymentName: service
+
+# Kubernetes namespace (defaults to Release namespace if empty)
+namespace: ""
+
+# Maximum ordinal ceiling for pre-declared servers (0..maxReplicas-1)
+maxReplicas: 10
+
+# Name of the per-pod-DNS headless Service
+headlessService: service-headless
+
+# Cluster DNS domain
+clusterDomain: cluster.local
+
+# HAProxy container image
+image: haproxy:2.9
+
+# Idle timeout in seconds (must be >= WildFly transaction timeout)
+idleTimeoutSeconds: 300
+
+# Backend WildFly application HTTP port
+backendPort: 8080
+
+# Backend WildFly management/health port
+healthPort: 9990
+
+# Resolver configuration
+resolver:
+  nameserver: ""  # Optional explicit IP:port; if empty, HAProxy can use /etc/resolv.conf or fallback
+  # HAProxy hold times
+  holdValid: 5s
+  holdNx: 5s
+  holdObsolete: 0s
+  holdTimeout: 0s
+  holdRefused: 0s

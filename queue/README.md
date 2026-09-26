@@ -1,0 +1,349 @@
+# Task queue — replace the WildFly Operator with a Helm chart
+
+This folder is a **work queue**. Each numbered file is one self-contained task, written to be handed
+to an agent (or done by hand) without any of the conversation history that produced it. Tasks run in
+numeric order. Two of them are **gates** — hard stops where nothing further may proceed until a full
+conformance run is green.
+
+If you are picking this up cold, read this README end to end first. It contains the context that the
+individual task files deliberately do not repeat.
+
+---
+
+## 1. Why this work exists
+
+The testsuite currently provisions everything through the **WildFly Operator**: it writes a
+`WildFlyServer` custom resource from `operator-template.yaml`, and the operator renders the
+StatefulSet, the services, the Route, and (since WFLY-22192) the strict-routing HAProxy proxy.
+
+Three decisions, taken with the cloud-maintenance and transaction teams, put that arrangement on the
+way out:
+
+1. **The cloud team wants the operator gone.** It is expensive to maintain and it is not portable
+   between cloud providers. This is a maintenance-cost decision, not a technical objection to what
+   the operator does.
+2. **The transaction team is building the recovery-aware scale-down** that was previously the
+   operator's most defensible unique capability. That removes the one thing a plain Helm chart
+   genuinely could not do. We may end up reviewing/testing their work; we are not building it.
+3. **The StatefulSet stays.** All three teams agree on this. StatefulSet gives stable, *enumerable*
+   per-pod identity and per-pod DNS, and XA recovery correctness depends on it. Removing the
+   operator does **not** mean removing the StatefulSet — do not let anyone conflate the two.
+
+The remaining question was whether the strict-routing proxy config could be made **static and
+scale-independent**, since config regeneration on scale was the last structural reason to need a
+controller. Two rounds of research (both validated on a live cluster) say **yes**. See §4.
+
+**End state:** a Helm chart renders the StatefulSet, the services, and a static strict-routing
+HAProxy config. No controller. Same conformance guarantees.
+
+---
+
+## 2. The contract that must never be broken (read this twice)
+
+Everything in this queue is subordinate to one property, referred to throughout as **B2**:
+
+> Route each request to the **exact** pod named by its affinity token, or **refuse** it with
+> HTTP 503. Never substitute a different pod.
+>
+> - Serving on the correct pod → OK
+> - Returning 503 → OK
+> - Serving on a **different** pod → **the only unacceptable outcome**
+
+This proxy is deliberately **not** a load balancer. A transaction or stateful session belongs to one
+pod; delivering a follow-up request elsewhere silently corrupts state. A dropped request is
+recoverable, a misrouted one is not.
+
+The HAProxy directives that implement B2 are **not tuning parameters**:
+
+| Directive | Why it is load-bearing |
+|---|---|
+| `retries 0` | any retry can land on another server |
+| **no** `option redispatch` | redispatch *is* the reroute knob |
+| `hold obsolete 0s` (+ `hold timeout 0s`, `hold refused 0s`) | non-zero retains a dead pod's IP after NXDOMAIN → routes to whatever inherited it |
+| 503-deny on unknown token | otherwise falls through to load balancing |
+| 503-deny on known-but-down (`srv_is_up`) | a `use-server` whose target is down otherwise falls back to LB |
+
+Any change that improves availability by reintroducing fallback, redispatch, or load balancing when
+the target pod is down is a **failed** change, no matter how much nicer the test results look.
+Every one of these lines must carry a comment in the shipped config saying it is
+correctness-critical, so nobody "optimises" it away later.
+
+---
+
+## 3. Invariants for the refactor itself
+
+These are what keep the blast radius small. Breaking them turns a contained change into a rewrite.
+
+- **Do not modify test code.** The `src/test/java/**` tests are owned by other agents and are the
+  measuring instrument for this work. If a task seems to require changing a test, that is a signal
+  the approach is wrong — stop and report. (Exception: none. Ask first.)
+- **Keep the proxy Service name `<deployment>-proxy`.** Dozens of tests hardcode JNDI
+  `PROVIDER_URL`s of the form `http://<name>-proxy.<ns>.svc.cluster.local:8080`. Keeping the name
+  means zero test churn.
+- **Keep the proxy pod labels** `app.kubernetes.io/name=<deployment>-proxy` and
+  `wildfly.org/component=strict-routing-proxy`. `CloudWildFlyContainer#waitForProxyReady`
+  (`src/main/java/org/wildfly/cloud/ejb/arquillian/CloudWildFlyContainer.java:952`) selects on both.
+  Keeping them means the readiness path keeps working untouched.
+- **The affinity token must equal the pod name.** Pods must run with
+  `-Djboss.node.name=$(POD_NAME)`. Today the *operator* injects this, and only when
+  `spec.proxy.enabled: true`. When you turn the operator's proxy off you must supply it yourself or
+  routing silently breaks. This is the single easiest thing to get wrong in Phase A.
+- **Proxies are per-service, not per-cluster.** Multiple exist in one run: `service-proxy`,
+  `backend-proxy`, `sessionsync-proxy`, `client-proxy`. The chart must be instantiable N times per
+  namespace.
+- **Commit after every task**, with the task number in the message. Small reversible steps; the
+  gates are meaningless if you cannot bisect back to them. No AI attribution in commit messages —
+  human author only.
+
+---
+
+## 4. What the research already settled (do not re-litigate)
+
+Two live-validated research rounds. Durable summary lives in the memory note
+`haproxy-static-strict-config-viable`; raw artifacts are in `../haproxy-test/`, and the recommended
+config is **`../haproxy-test/haproxy-final.cfg`** — that file is the starting point for task 00.
+
+**Confirmed working:**
+
+- A single static `haproxy.cfg` gives strict per-pod routing across scale up *and* down with **no
+  reload and no regeneration**. Mechanism: pre-declare explicit `server` lines for ordinals
+  `0..MAX-1` against headless-service DNS (`<app>-N.<headless>.<ns>.svc.cluster.local`) with
+  `resolvers` + `init-addr none`. Pods that do not exist → NXDOMAIN → DOWN → the `srv_is_up`
+  503-deny fires. This is the whole basis of the migration.
+- `http-check expect string` is **backend-wide, not per-server**. To verify pod identity you need
+  **one backend per pod**, each with its own `http-check expect string <podname>`, plus a default
+  backend holding all pods for tokenless round-robin.
+- HTTP health check on `:9990/health/ready` beats a TCP check on `:8080` — it detects an unready
+  WildFly and neutralises the `publishNotReadyAddresses` footgun.
+- `fall 2 inter 2s rise 2`. Not `fall 1`: under strict routing a false-DOWN aborts an in-flight
+  transaction, so flapping has a real cost that it does not have in a normal load balancer.
+- Rolling restart against real WildFly: **zero wrong-pod deliveries** over 60 token-pinned requests.
+
+**Refuted — do not spend time on these:**
+
+- `server-template` — slots are filled in DNS-resolution order and no ACL exposes a slot's resolved
+  hostname, so slot→pod-name mapping is unrecoverable.
+- `do-resolve` + `set-dst` ("no-MAX" variant) — architecturally impossible in HTTP mode: `set-dst`
+  needs a real UP server in the backend before it can override the target. Would also be strictly
+  less safe (no server state machine → no health checks). **The MAX ceiling is accepted.**
+- Direct pod DNS from the client — rejected on design grounds. `wildfly-http-client` is deliberately
+  thin and delegates to infrastructure; pushing routing into it recreates `jboss-ejb-client` on a
+  different protocol. More fundamentally: *a guarantee the client is responsible for is not a
+  guarantee, it is a convention.* Enforcement needs an unbypassable chokepoint.
+- mod_cluster in the cloud — already researched and demoted by the clustering team.
+
+**Known gap, carried deliberately:**
+
+- Identity verification (`http-check expect string <podname>`) is proven to work but **not yet
+  deployable**. It needs an endpoint echoing `jboss.node.name`, and the research proposed a custom
+  MicroProfile Health class — i.e. *application* code. These are **customer** applications; we
+  cannot require every customer to deploy a class so our proxy can verify identity. It must ship as
+  a **Galleon layer in `wildfly-cloud-galleon-pack`**, which does not exist yet.
+  **Until it does, ship the liveness check only and leave a commented placeholder.** If an agent
+  "solves" this by adding a health class to the test apps, that is a wrong answer that will look
+  like a right one — reject it.
+- The measured "DNS marks a pod down in ~3s" is **environment-specific** (CoreDNS's kubernetes
+  plugin defaults to a 5s record TTL, but `cache` permits up to 30s and clusters do raise it). A
+  stale *positive* A record is not helped by `hold obsolete 0s`, because DNS is answering
+  successfully, just wrongly. Treat the health check as the **designed backstop**, not a redundant
+  second opinion.
+
+---
+
+## 5. Structure of the queue
+
+Phase A swaps only the proxy and leaves the operator running the StatefulSet. It is small, and it
+answers the one genuinely open empirical question — does the static config survive real transactions
+and real recovery? Phase B is the actual operator removal and is much larger. Doing A first means a
+failure at the gate leaves you with a working baseline instead of a half-migrated repo and no way to
+tell whether the breakage is the config or the refactor.
+
+### Phase A — prove the static proxy config (operator still provisions the StatefulSet)
+| # | Task | Notes |
+|---|---|---|
+| `00` | Helm chart for the static strict-routing proxy | build the artifact from `haproxy-final.cfg` |
+| `01` | Wire the testsuite to it | disable `spec.proxy`, inject node identity via `spec.env` |
+| `02` | **GATE 1** — full conformance run | must be green before anything in Phase B |
+| `02a` | **DESIGN** — how invariants are enforced without a controller | decision task; see §5a. Blocks Phase B |
+
+Phase A is **no-regrets**. Even if the operator is ultimately kept, making the config static makes
+the operator simpler — it stops needing to re-render on every scale change. Only Phase B commits to
+removing the controller.
+
+### Phase B — remove the operator
+| # | Task | Notes |
+|---|---|---|
+| `03` | Helm chart: StatefulSet + headless Service + ClusterIP Service | replaces the `WildFlyServer` CR; the big one |
+| `04` | Clustering (KUBE_PING RBAC) and storage/PVC parity | |
+| `05` | Testsuite wiring: chart install replaces CR creation | rewrites readiness + teardown |
+| `06` | **GATE 2** — full conformance run with no operator | |
+| `07` | Delete the operator path | `prepare_project.sh`, `operator-template.yaml`, stale `proxy-template.yaml` |
+
+### Phase C — hardening and portability
+| # | Task | Notes |
+|---|---|---|
+| `08` | MAX ceiling guard, HPA pin, documentation | |
+| `09` | Route → Ingress | **DEFERRED** — blocked on an open question, see §8 |
+
+---
+
+## 5a. Two topologies, and the enforcement problem
+
+**Do not confuse the customer's shape with the testsuite's shape.**
+
+- **A customer deploys one application**: one `helm install`, one `values.yaml`, one umbrella chart
+  rendering StatefulSet + headless Service + proxy + Ingress. One command.
+- **The testsuite stands up four independent WildFly deployments** (`service`, `backend`,
+  `sessionsync`, `client`) because it has to test cross-service transactions. That is why the task
+  files talk about installing the proxy chart several times per namespace. It is a harness artifact
+  and must not leak into the customer-facing chart or the documentation.
+
+**The unsolved problem is not ergonomics, it is enforcement.** An operator *continuously enforces*
+its invariants; a chart renders once and then nothing defends them. Everything below is silent —
+no error, no event, no failed probe:
+
+| A customer does this | Result |
+|---|---|
+| `kubectl scale` past MAX | new pods unroutable forever |
+| sees 503s, adds `option redispatch` to the ConfigMap | B2 gone, silent transaction corruption |
+| points Ingress at the app Service instead of the proxy | strict routing bypassed entirely |
+| loses the `POD_NAME` → `jboss.node.name` injection | every affinity token wrong |
+| sets `publishNotReadyAddresses: true` on the headless Service | routes to un-booted pods |
+
+"Cheaper to maintain" is true for us and partly just relocates the cost onto customers who have less
+context than we do. That trade may still be the right one, but it has to be made deliberately.
+
+The candidate mechanism is **`ValidatingAdmissionPolicy`** — CEL rules, GA in Kubernetes 1.30,
+shipped as plain YAML in the same chart. No webhook server, no controller, no image to maintain, and
+it is core Kubernetes so it works on AKS/EKS/GKE as well as OpenShift. It can reject `replicas > MAX`
+at admission, reject edits to the proxy ConfigMap, and reject an Ingress whose backend is not the
+proxy Service. Whether it covers *enough* is what task `02a` decides.
+
+## 6. The gates
+
+Both gates are the same command pair. Nothing subtle, but they are the only thing that actually
+validates this work, because they are the only thing that exercises real transactions, real XA
+recovery, and the wrong-node assertions.
+
+```bash
+mvn clean test -Pin-cluster
+mvn clean test -Poutside-cluster
+```
+
+Expected executed-test counts: **`-Pin-cluster` = 60**, **`-Poutside-cluster` = 27**.
+
+> **Record your own baseline before changing anything.** Run both profiles on the current
+> operator-provisioned setup and write the numbers and the failure list into the task's report. The
+> 60/27 figures come from the package-taxonomy reorg and are believed correct, but a baseline you
+> measured yourself is worth more than a number you inherited. A gate is "same or better than the
+> baseline", not "matches a number in a README".
+
+Watch these specifically:
+
+- **`OutsideClusterInvocationTestCase`** — it moved packages during the taxonomy reorg and was
+  previously running under the *in-cluster* profile by accident. Its run under `-Poutside-cluster`
+  may be its first ever. A failure here is plausibly pre-existing, not caused by this work.
+- **The six SFSB failover tests** (`StatefulFailoverTestCase`, `StatelessFailoverTestCase`,
+  `ConcurrentStatefulFailoverTestCase`, `PassivationDisabledStatefulFailoverTestCase`,
+  `SecuredEjbFailoverTestCase`, `TxForwardingFailoverTestCase`) — transparent SFSB failover is
+  **foreclosed by design** under a strict proxy, which refuses to reroute. If these fail on
+  `UT001000`/503 that is the known, accepted B2↔E4 trade-off and **not** a regression. Do not "fix"
+  it by loosening the proxy.
+- **Recovery tests must be read by object-store type**, or you will misdiagnose a pass as a failure:
+  - *Shared JDBC store + `xaRecoveryNodes=*`* — `JdbcTxStoreRecoveryTestCase`,
+    `JpaCrashRecoveryTestCase`. Recovery **on a different pod is CORRECT**. Do not flag it as
+    wrong-pod routing.
+  - *Per-pod file/PVC store* — `FileStoreRecoveryLimitationTestCase` (a negative test: passing means
+    the orphaned store is **not** cross-pod recovered), `TxRecoveryTestCase`. Here recovery is
+    pod-local and the exact pod matters.
+
+---
+
+## 7. Environment
+
+Local dev target is **CRC** (OpenShift on a local VM). Namespace `wildfly-testsuite`.
+
+```bash
+crc start                     # the VM is often left Stopped
+./setup_crc.sh                # first-time cluster setup
+OPERATOR_DIR=/home/tomek/workspace/wildfly-operator ./prepare_project.sh
+```
+
+`prepare_project.sh` currently builds the operator image from `$OPERATOR_DIR`'s checked-out branch
+and pushes it to CRC's internal registry — the stock `quay.io/wildfly/wildfly-operator:latest` does
+**not** contain the WFLY-22192 proxy code, so pointing at it silently gives you no proxy at all.
+Task `07` removes this whole section.
+
+Useful checks:
+
+```bash
+eval "$(crc oc-env)"
+oc project wildfly-testsuite
+oc get pods -l wildfly.org/component=strict-routing-proxy
+oc get wildflyserver service -o jsonpath='{.spec.proxy}'    # empty ⇒ old CRD, proxy field pruned
+oc logs deploy/service-proxy                                # HAProxy decisions
+```
+
+Note `oc` is not on `PATH` by default (`kubectl` is); `eval "$(crc oc-env)"` or
+`~/.crc/bin/oc/oc`. The `developer` user cannot `get crd`.
+
+Postgres (for the shared-JDBC-store recovery tests) is provisioned by `prepare_project.sh` from
+`postgres/`.
+
+---
+
+## 8. Open questions owned by humans, not agents
+
+Two answers are pending from other teams. Neither blocks Phase A or Phase B.
+
+1. **Cloud team — what exactly does "we can't have the operator on Azure" mean?** Three very
+   different answers: (a) OLM is not available, (b) our operator uses OpenShift-only APIs,
+   (c) there is no support model. This determines whether task `09` (Route → Ingress) is a fix worth
+   making or moot because the operator is being deleted anyway. AKS itself is plain Kubernetes and
+   StatefulSet is core `apps/v1`, so Azure is **not** a technical blocker for the StatefulSet —
+   whatever they meant, it was not that.
+2. **Clustering team — why was mod_cluster-in-cloud demoted?** Only one plausible reason ("an
+   httpd-based proxy tier is too heavy to run in-cluster") would also apply to the HAProxy approach.
+   Worth five minutes to rule out.
+
+---
+
+## 9. Task file format
+
+Each file has the same sections. When you finish a task, append a `## Result` section to it —
+what you did, what you ran, what you observed — and commit it alongside the code. The queue doubles
+as the work log; do not keep findings only in a chat transcript.
+
+```
+## Goal            one paragraph, what "done" means
+## Context         only what this task needs; README has the rest
+## Steps           the actual work
+## Acceptance      objectively checkable
+## Do NOT          traps specific to this task
+## Report          what to write back
+## Result          (appended by whoever does the task)
+```
+
+**If a task's acceptance criteria cannot be met, stop and report.** Do not improvise an alternative
+design. Every dead end in §4 was found by someone who tried it properly; an agent that
+"routes around" a blocker at 2am tends to rediscover one of them and ship it.
+
+---
+
+## 10. Status
+
+Update this table as tasks complete.
+
+| # | Task | Status |
+|---|---|---|
+| 00 | Helm chart for the static strict-routing proxy | done |
+| 01 | Wire the testsuite to the Helm proxy | not started |
+| 02 | **GATE 1** — conformance green with static proxy | not started |
+| 02a | **DESIGN** — invariant enforcement without a controller | not started |
+| 03 | Helm chart: StatefulSet + services | not started |
+| 04 | Clustering RBAC + storage parity | not started |
+| 05 | Testsuite wiring: chart replaces CR | not started |
+| 06 | **GATE 2** — conformance green with no operator | not started |
+| 07 | Delete the operator path | not started |
+| 08 | MAX ceiling guard + docs | not started |
+| 09 | Route → Ingress | deferred (see §8) |

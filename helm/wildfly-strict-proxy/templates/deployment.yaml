@@ -1,0 +1,36 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "wildfly-strict-proxy.fullname" . }}
+  namespace: {{ include "wildfly-strict-proxy.namespace" . }}
+  labels:
+    app.kubernetes.io/name: {{ include "wildfly-strict-proxy.fullname" . }}
+    wildfly.org/component: strict-routing-proxy
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ include "wildfly-strict-proxy.fullname" . }}
+      wildfly.org/component: strict-routing-proxy
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ include "wildfly-strict-proxy.fullname" . }}
+        wildfly.org/component: strict-routing-proxy
+    spec:
+      containers:
+        - name: haproxy
+          image: {{ .Values.image }}
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: {{ .Values.backendPort }}
+              protocol: TCP
+          volumeMounts:
+            - name: proxy-config
+              mountPath: /usr/local/etc/haproxy/haproxy.cfg
+              subPath: haproxy.cfg
+      volumes:
+        - name: proxy-config
+          configMap:
+            name: {{ include "wildfly-strict-proxy.fullname" . }}-config
