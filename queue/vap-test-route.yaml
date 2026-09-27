@@ -1,0 +1,36 @@
+# Test VAP 3b (02b): reject an OpenShift Route whose backend is not the proxy Service.
+# OpenShift-specific counterpart to vap-test-ingress.yaml.
+# Scope: only Routes carrying wildfly.org/deployment=<deploymentName>.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: test-wildfly-route-backend
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - apiGroups:   ["route.openshift.io"]
+      apiVersions: ["v1"]
+      resources:   ["routes"]
+      operations:  ["CREATE", "UPDATE"]
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: "wildfly-testsuite"
+  validations:
+    - expression: >
+        !(has(object.metadata.labels)
+          && object.metadata.labels.exists(k, k == "wildfly.org/deployment"
+               && object.metadata.labels[k] == "service"))
+        || object.spec.to.name == "service-proxy"
+      message: >
+        Route labeled wildfly.org/deployment=service must target the proxy Service (service-proxy),
+        not the app Service. Bypassing the proxy disables strict routing (B2).
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: test-wildfly-route-backend
+spec:
+  policyName: test-wildfly-route-backend
+  validationActions: [Deny]

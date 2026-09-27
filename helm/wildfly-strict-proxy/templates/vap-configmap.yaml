@@ -1,8 +1,11 @@
 {{- if .Values.admissionPolicies.enabled -}}
 # ValidatingAdmissionPolicy: reject mutations of the proxy ConfigMap by anyone other than the
-# chart's service account (identified via the userInfo.username field).
-# NOTE: "chart service account" must be configured in admissionPolicies.chartUser below.
-# NOTE: a cluster-admin can delete this policy — see caveats in 02a-RESULT-enforcement-design.md.
+# chart's own ServiceAccount (system:serviceaccount:<ns>:<deployment>-helm).
+# The exemption is keyed on the SA, not on cluster-admin, so helm upgrade succeeds under
+# a normal user's kubeconfig provided it uses the chart SA token.
+# Set admissionPolicies.chartUser to the full SA username:
+#   system:serviceaccount:<namespace>:<deploymentName>-helm
+# NOTE: a cluster-admin can delete this policy — it is defence-in-depth, not a security boundary.
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
@@ -24,13 +27,13 @@ spec:
         !(object.metadata.name == {{ include "wildfly-strict-proxy.fullname" . | printf "%s-config" | quote }}
           && object.metadata.namespace == {{ include "wildfly-strict-proxy.namespace" . | quote }})
         || request.userInfo.username == {{ .Values.admissionPolicies.chartUser | quote }}
-        || request.userInfo.username.startsWith("system:serviceaccount:")
         || request.userInfo.groups.exists(g, g == "system:masters")
         || request.userInfo.groups.exists(g, g == "cluster-admins")
       message: >
         ConfigMap {{ include "wildfly-strict-proxy.fullname" . }}-config is managed by the Helm chart
         and must not be edited directly. Editing it can silently break B2 (strict per-pod routing).
-        To change proxy settings, update the chart values and run helm upgrade.
+        Use helm upgrade to change proxy settings. The chart SA
+        ({{ .Values.admissionPolicies.chartUser }}) is exempt.
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding

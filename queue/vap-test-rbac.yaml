@@ -1,0 +1,40 @@
+# Test VAP 4 (02b): protect KUBE_PING RBAC (Role + RoleBinding *-jgroups-ping) from deletion.
+# Exempts the chart SA (service-helm) so that helm uninstall can still delete these.
+# NOTE: the testsuite runs helm as 'developer' (a user, not a SA). In production, helm
+# should run as system:serviceaccount:<ns>:<deployment>-helm.
+# For the CRC test environment, kubeadmin (system:masters) is used as the helm identity.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: test-wildfly-rbac-guard
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - apiGroups:   ["rbac.authorization.k8s.io"]
+      apiVersions: ["v1"]
+      resources:   ["roles", "rolebindings"]
+      operations:  ["DELETE"]
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: "wildfly-testsuite"
+  validations:
+    - expression: >
+        !(oldObject.metadata.name.endsWith("-jgroups-ping")
+          && oldObject.metadata.namespace == "wildfly-testsuite")
+        || request.userInfo.username == "system:serviceaccount:wildfly-testsuite:service-helm"
+        || request.userInfo.groups.exists(g, g == "system:masters")
+        || request.userInfo.groups.exists(g, g == "cluster-admins")
+      message: >
+        The KUBE_PING RBAC (*-jgroups-ping) must not be deleted directly.
+        Deleting it silently breaks JGroups cluster discovery at next pod restart.
+        Use helm uninstall to remove the whole deployment.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: test-wildfly-rbac-guard
+spec:
+  policyName: test-wildfly-rbac-guard
+  validationActions: [Deny]

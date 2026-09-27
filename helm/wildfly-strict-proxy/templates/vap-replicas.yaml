@@ -29,8 +29,9 @@ spec:
         || (object.spec.replicas <= int(variables.maxReplicas))
       message: >
         StatefulSet {{ .Values.deploymentName }} replicas must not exceed {{ .Values.maxReplicas }}
-        (the static HAProxy config only pre-declares ordinals 0..{{ sub .Values.maxReplicas 1 }}).
-        Pods beyond that ceiling will be unroutable.
+        (the static HAProxy config pre-declares ordinals 0..{{ sub .Values.maxReplicas 1 }} only).
+        Pods beyond that ceiling are absent from the proxy config; their affinity tokens
+        503 silently while the cluster appears healthy.
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding

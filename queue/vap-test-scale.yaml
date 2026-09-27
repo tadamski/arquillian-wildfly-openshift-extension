@@ -1,0 +1,34 @@
+# Test VAP 1b (02b): reject StatefulSet scale via the scale subresource.
+# The statefulsets UPDATE policy (vap-test-replicas.yaml) does NOT intercept HPA / kubectl scale —
+# those use the scale subresource. This separate policy closes that gap.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: test-wildfly-scale-ceiling
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - apiGroups:   ["apps"]
+      apiVersions: ["v1"]
+      resources:   ["statefulsets/scale"]
+      operations:  ["UPDATE"]
+  validations:
+    - expression: >
+        !(object.metadata.name == "service"
+          && object.metadata.namespace == "wildfly-testsuite")
+        || !has(object.spec.replicas)
+        || (object.spec.replicas <= 10)
+      message: >
+        StatefulSet service scale is capped at 10 replicas.
+        Pods beyond the HAProxy MAX ceiling are absent from the proxy config;
+        their affinity tokens 503 silently while the cluster appears healthy.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: test-wildfly-scale-ceiling
+spec:
+  policyName: test-wildfly-scale-ceiling
+  validationActions: [Deny]

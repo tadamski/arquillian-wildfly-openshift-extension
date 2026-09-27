@@ -1,0 +1,49 @@
+{{- if .Values.admissionPolicies.enabled -}}
+# ValidatingAdmissionPolicy: protect the KUBE_PING RBAC (Role + RoleBinding *-jgroups-ping)
+# from being deleted outside of helm uninstall. The chart SA is exempt so helm uninstall works.
+# Without this RBAC, JGroups KUBE_PING cannot discover cluster peers, causing cluster split or
+# singleton formation at next pod restart (I8).
+# NOTE: a cluster-admin can delete this policy — it is defence-in-depth, not a security boundary.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ include "wildfly-strict-proxy.fullname" . }}-rbac-guard
+  labels:
+    app.kubernetes.io/name: {{ include "wildfly-strict-proxy.fullname" . }}
+    wildfly.org/component: strict-routing-proxy
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - apiGroups:   ["rbac.authorization.k8s.io"]
+      apiVersions: ["v1"]
+      resources:   ["roles", "rolebindings"]
+      operations:  ["DELETE"]
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ include "wildfly-strict-proxy.namespace" . | quote }}
+  validations:
+    - expression: >
+        !(oldObject.metadata.name.endsWith("-jgroups-ping")
+          && oldObject.metadata.namespace == {{ include "wildfly-strict-proxy.namespace" . | quote }})
+        || request.userInfo.username == {{ .Values.admissionPolicies.chartUser | quote }}
+        || request.userInfo.groups.exists(g, g == "system:masters")
+        || request.userInfo.groups.exists(g, g == "cluster-admins")
+      message: >
+        The KUBE_PING RBAC ({{ .Values.deploymentName }}-jgroups-ping) must not be deleted directly.
+        Deleting it silently breaks JGroups cluster discovery at next pod restart (I8).
+        Use helm uninstall to remove the whole deployment.
+        The chart SA ({{ .Values.admissionPolicies.chartUser }}) is exempt.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ include "wildfly-strict-proxy.fullname" . }}-rbac-guard
+  labels:
+    app.kubernetes.io/name: {{ include "wildfly-strict-proxy.fullname" . }}
+    wildfly.org/component: strict-routing-proxy
+spec:
+  policyName: {{ include "wildfly-strict-proxy.fullname" . }}-rbac-guard
+  validationActions: [Deny]
+{{- end -}}

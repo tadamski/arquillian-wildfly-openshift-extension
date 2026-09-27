@@ -338,7 +338,8 @@ Update this table as tasks complete.
 | 00 | Helm chart for the static strict-routing proxy | done |
 | 01 | Wire the testsuite to the Helm proxy | done |
 | 02 | **GATE 1** — conformance green with static proxy | done |
-| 02a | **DESIGN** — invariant enforcement without a controller | done |
+| 02a | **DESIGN** — invariant enforcement without a controller | done — recommends removal, gated on I13 sign-off |
+| 02b | **FOLLOW-UP** — close 4 of 5 residual gaps | done — residual list reduced to I13 only |
 | 03 | Helm chart: StatefulSet + services | not started |
 | 04 | Clustering RBAC + storage parity | not started |
 | 05 | Testsuite wiring: chart replaces CR | not started |

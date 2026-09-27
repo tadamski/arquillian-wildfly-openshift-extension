@@ -1,0 +1,53 @@
+# Test VAP 5 (02b): reject StatefulSet UPDATE that removes POD_NAME or strips
+# -Djboss.node.name from JAVA_OPTS_APPEND. Closes env-drift gap (I2/I3).
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: test-wildfly-env-drift
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - apiGroups:   ["apps"]
+      apiVersions: ["v1"]
+      resources:   ["statefulsets"]
+      operations:  ["UPDATE"]
+  validations:
+    - expression: >
+        !(object.metadata.name == "service"
+          && object.metadata.namespace == "wildfly-testsuite")
+        ||
+        object.spec.template.spec.containers.exists(c,
+          c.env.exists(e,
+            e.name == "POD_NAME"
+            && has(e.valueFrom)
+            && has(e.valueFrom.fieldRef)
+            && e.valueFrom.fieldRef.fieldPath == "metadata.name"
+          )
+        )
+      message: >
+        StatefulSet service must retain POD_NAME sourced from metadata.name (downward API).
+        Removing it breaks jboss.node.name injection and silently corrupts routing (I2).
+    - expression: >
+        !(object.metadata.name == "service"
+          && object.metadata.namespace == "wildfly-testsuite")
+        ||
+        object.spec.template.spec.containers.exists(c,
+          c.env.exists(e,
+            e.name == "JAVA_OPTS_APPEND"
+            && e.value.contains("-Djboss.node.name=$(POD_NAME)")
+          )
+        )
+      message: >
+        StatefulSet service JAVA_OPTS_APPEND must contain -Djboss.node.name=$(POD_NAME).
+        Removing it causes every pod to report node name "1" (the cloud image default),
+        silently breaking strict routing and XA recovery identity (I2/I3).
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: test-wildfly-env-drift
+spec:
+  policyName: test-wildfly-env-drift
+  validationActions: [Deny]

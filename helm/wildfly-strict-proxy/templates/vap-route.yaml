@@ -1,0 +1,47 @@
+{{- if and .Values.admissionPolicies.enabled .Values.admissionPolicies.openShift -}}
+# ValidatingAdmissionPolicy: reject an OpenShift Route whose backend is not the proxy Service.
+# OpenShift-specific counterpart to vap-ingress.yaml. Uses route.openshift.io/v1/Route.
+# Only deployed when admissionPolicies.openShift is true (to avoid errors on plain Kubernetes
+# where route.openshift.io is not registered).
+# NOTE: a cluster-admin can delete this policy — it is defence-in-depth, not a security boundary.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ include "wildfly-strict-proxy.fullname" . }}-route-backend
+  labels:
+    app.kubernetes.io/name: {{ include "wildfly-strict-proxy.fullname" . }}
+    wildfly.org/component: strict-routing-proxy
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - apiGroups:   ["route.openshift.io"]
+      apiVersions: ["v1"]
+      resources:   ["routes"]
+      operations:  ["CREATE", "UPDATE"]
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ include "wildfly-strict-proxy.namespace" . | quote }}
+  validations:
+    - expression: >
+        !(has(object.metadata.labels)
+          && object.metadata.labels.exists(k, k == "wildfly.org/deployment"
+               && object.metadata.labels[k] == {{ .Values.deploymentName | quote }}))
+        || object.spec.to.name == {{ include "wildfly-strict-proxy.fullname" . | quote }}
+      message: >
+        Route labeled wildfly.org/deployment={{ .Values.deploymentName }} must target the proxy
+        Service ({{ include "wildfly-strict-proxy.fullname" . }}), not the app Service.
+        Bypassing the proxy silently disables strict per-pod routing (B2).
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ include "wildfly-strict-proxy.fullname" . }}-route-backend
+  labels:
+    app.kubernetes.io/name: {{ include "wildfly-strict-proxy.fullname" . }}
+    wildfly.org/component: strict-routing-proxy
+spec:
+  policyName: {{ include "wildfly-strict-proxy.fullname" . }}-route-backend
+  validationActions: [Deny]
+{{- end -}}

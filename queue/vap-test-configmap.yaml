@@ -1,4 +1,7 @@
-# Test VAP 2: reject mutations of the proxy ConfigMap by non-admin users
+# Test VAP 2 (02b): protect ConfigMap from mutations by anyone other than the chart SA.
+# Part 2 fix: exemption is keyed on the chart's own ServiceAccount identity, NOT on cluster-admin.
+# The chart creates SA 'service-helm' in the namespace; helm runs with its token.
+# 'chartUser' in production = system:serviceaccount:<ns>:<deployment>-helm
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
@@ -16,14 +19,13 @@ spec:
     - expression: >
         !(object.metadata.name == "service-proxy-config"
           && object.metadata.namespace == "wildfly-testsuite")
-        || request.userInfo.username == "system:admin"
-        || request.userInfo.username == "kubeadmin"
-        || request.userInfo.username.startsWith("system:serviceaccount:")
+        || request.userInfo.username == "system:serviceaccount:wildfly-testsuite:service-helm"
         || request.userInfo.groups.exists(g, g == "system:masters")
         || request.userInfo.groups.exists(g, g == "cluster-admins")
       message: >
-        ConfigMap service-proxy-config is managed by the Helm chart and must not be edited directly.
-        Editing it can silently break B2 (strict per-pod routing).
+        ConfigMap service-proxy-config is managed by the Helm chart and must not be edited
+        directly. Editing it can silently break B2 (strict per-pod routing).
+        Use helm upgrade to change proxy settings.
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding

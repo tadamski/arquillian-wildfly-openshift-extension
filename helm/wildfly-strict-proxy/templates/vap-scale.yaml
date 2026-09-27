@@ -1,0 +1,48 @@
+{{- if .Values.admissionPolicies.enabled -}}
+# ValidatingAdmissionPolicy: reject StatefulSet scale via the scale subresource.
+# The vap-replicas.yaml policy covers kubectl edit / GitOps drift (StatefulSet UPDATE).
+# This policy separately covers `kubectl scale` and HPA, which go through the scale
+# subresource and bypass the StatefulSet UPDATE policy.
+# Both are required to close the I1 gap completely.
+# NOTE: a cluster-admin can delete this policy — it is defence-in-depth, not a security boundary.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ include "wildfly-strict-proxy.fullname" . }}-scale-ceiling
+  labels:
+    app.kubernetes.io/name: {{ include "wildfly-strict-proxy.fullname" . }}
+    wildfly.org/component: strict-routing-proxy
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - apiGroups:   ["apps"]
+      apiVersions: ["v1"]
+      resources:   ["statefulsets/scale"]
+      operations:  ["UPDATE"]
+  variables:
+    - name: maxReplicas
+      expression: "{{ .Values.maxReplicas }}"
+  validations:
+    - expression: >
+        !(object.metadata.name == {{ .Values.deploymentName | quote }}
+          && object.metadata.namespace == {{ include "wildfly-strict-proxy.namespace" . | quote }})
+        || !has(object.spec.replicas)
+        || (object.spec.replicas <= int(variables.maxReplicas))
+      message: >
+        StatefulSet {{ .Values.deploymentName }} scale is capped at {{ .Values.maxReplicas }} replicas.
+        Pods beyond that ceiling are absent from the proxy config; their affinity tokens
+        503 silently while the cluster appears healthy.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ include "wildfly-strict-proxy.fullname" . }}-scale-ceiling
+  labels:
+    app.kubernetes.io/name: {{ include "wildfly-strict-proxy.fullname" . }}
+    wildfly.org/component: strict-routing-proxy
+spec:
+  policyName: {{ include "wildfly-strict-proxy.fullname" . }}-scale-ceiling
+  validationActions: [Deny]
+{{- end -}}

@@ -1,0 +1,65 @@
+{{- if .Values.admissionPolicies.enabled -}}
+# ValidatingAdmissionPolicy: reject StatefulSet UPDATE that removes POD_NAME (downward API)
+# or strips -Djboss.node.name=$(POD_NAME) from JAVA_OPTS_APPEND. Closes env-drift gap I2/I3:
+#   I2 — wrong jboss.node.name causes silent routing corruption (every token resolves to pod-0)
+#   I3 — wrong jboss.tx.node.id causes XA recovery to scan the wrong Narayana store
+# NOTE: a cluster-admin can delete this policy — it is defence-in-depth, not a security boundary.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ include "wildfly-strict-proxy.fullname" . }}-env-drift
+  labels:
+    app.kubernetes.io/name: {{ include "wildfly-strict-proxy.fullname" . }}
+    wildfly.org/component: strict-routing-proxy
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - apiGroups:   ["apps"]
+      apiVersions: ["v1"]
+      resources:   ["statefulsets"]
+      operations:  ["UPDATE"]
+  validations:
+    - expression: >
+        !(object.metadata.name == {{ .Values.deploymentName | quote }}
+          && object.metadata.namespace == {{ include "wildfly-strict-proxy.namespace" . | quote }})
+        ||
+        object.spec.template.spec.containers.exists(c,
+          c.env.exists(e,
+            e.name == "POD_NAME"
+            && has(e.valueFrom)
+            && has(e.valueFrom.fieldRef)
+            && e.valueFrom.fieldRef.fieldPath == "metadata.name"
+          )
+        )
+      message: >
+        StatefulSet {{ .Values.deploymentName }} must retain POD_NAME sourced from metadata.name
+        (downward API). Removing it breaks -Djboss.node.name injection and silently corrupts
+        strict per-pod routing (I2).
+    - expression: >
+        !(object.metadata.name == {{ .Values.deploymentName | quote }}
+          && object.metadata.namespace == {{ include "wildfly-strict-proxy.namespace" . | quote }})
+        ||
+        object.spec.template.spec.containers.exists(c,
+          c.env.exists(e,
+            e.name == "JAVA_OPTS_APPEND"
+            && e.value.contains("-Djboss.node.name=$(POD_NAME)")
+          )
+        )
+      message: >
+        StatefulSet {{ .Values.deploymentName }} JAVA_OPTS_APPEND must contain
+        -Djboss.node.name=$(POD_NAME). Removing it causes every pod to report node name "1"
+        (the cloud image default), silently breaking strict routing and XA recovery (I2/I3).
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ include "wildfly-strict-proxy.fullname" . }}-env-drift
+  labels:
+    app.kubernetes.io/name: {{ include "wildfly-strict-proxy.fullname" . }}
+    wildfly.org/component: strict-routing-proxy
+spec:
+  policyName: {{ include "wildfly-strict-proxy.fullname" . }}-env-drift
+  validationActions: [Deny]
+{{- end -}}

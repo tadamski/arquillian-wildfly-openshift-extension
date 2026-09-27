@@ -39,10 +39,18 @@ resolver:
   holdRefused: 0s
 
 # ValidatingAdmissionPolicy settings (Kubernetes 1.30+, GA).
-# Enable to get admission-time enforcement of the three key invariants.
+# Enable to get admission-time enforcement for all key invariants.
 admissionPolicies:
   enabled: false
-  # Username of the identity that runs `helm install/upgrade`.
-  # Set to the ServiceAccount or user that the CI/CD pipeline uses so the ConfigMap
-  # policy allows chart-driven updates while blocking manual kubectl edits.
-  chartUser: "system:admin"
+
+  # Full username of the ServiceAccount that runs helm install/upgrade/uninstall.
+  # Convention: system:serviceaccount:<namespace>:<deploymentName>-helm
+  # This identity is exempt from the ConfigMap-immutable and RBAC-deletion policies,
+  # allowing helm upgrade to update the config and helm uninstall to clean up RBAC.
+  # Do NOT use a broad username like "system:admin" — that defeats the purpose.
+  # Example: system:serviceaccount:wildfly-testsuite:service-helm
+  chartUser: ""
+
+  # Set to true on OpenShift to also deploy the Route backend guard (vap-route.yaml).
+  # Must be false on plain Kubernetes — route.openshift.io is not registered there.
+  openShift: false

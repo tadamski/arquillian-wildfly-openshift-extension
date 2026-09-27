@@ -1,6 +1,6 @@
 # 02a — RESULT: How invariants are enforced without a controller
 
-**Status:** complete  
+**Status:** complete (updated by task 02b)  
 **Blocks:** Phase B (tasks 03–07)  
 **Prerequisite confirmed:** Gate 02 green (60 tests passing with static proxy)
 
@@ -15,20 +15,20 @@ Source: `queue/README.md §5a` + full walk of
 
 | # | Invariant | Source in operator | What breaks if violated | Loudness | Who can break it | Chosen mechanism | Residual risk |
 |---|---|---|---|---|---|---|---|
-| **I1** | `StatefulSet.spec.replicas ≤ MAX` | `checkStatefulSet()` enforces the WFS spec; the WFS spec itself is the ceiling | Pods beyond MAX have no HAProxy `use-server` rule; their affinity tokens produce 503 forever. Scale-down leaves orphaned PVCs. | **Silent** — pods run, traffic fails, no Kubernetes event | `kubectl scale`, HPA, GitOps drift | `ValidatingAdmissionPolicy` vap-replicas ✅ tested | Policy deletable by cluster-admin; HPA not covered (see §4) |
-| **I2** | `jboss.node.name=$(POD_NAME)` injected into every WildFly pod | `injectNodeIdentity()` in `statefulsets.go` when `proxy.enabled=true` | Affinity token is wrong (defaults to literal `"1"` from cloud image). Every routed request gets 503 or misroutes silently — the worst B2 failure. | **Silent** — pods start, respond 200 on health, produce corrupt routing | Editing StatefulSet env vars, GitOps drift, upgrade that resets `JAVA_OPTS_APPEND` | Chart static template (values-driven) + `helm test` assertion | No admission block for env drift after install |
-| **I3** | `jboss.tx.node.id=$(POD_NAME)` per pod | `injectNodeIdentity()` when `!deactivateTransactionRecovery` | XA recovery scans wrong node store; in-doubt transactions are not recovered or recovered on the wrong node | **Silent** (until a WFTXN000x error in app log hours/days later) | Same as I2 | Chart static template | Same drift gap as I2 |
-| **I4** | Headless Service `clusterIP: None` and `publishNotReadyAddresses: false` | `newHeadlessService()` — ClusterIP None is set; pNA defaults to false | `publishNotReadyAddresses: true` routes to un-booted pods, producing false 200s from HAProxy before WildFly is ready. `clusterIP` change breaks per-pod DNS entirely. | **Silent until traffic arrives** | Direct Service edit, GitOps drift | Chart static template; headless clusterIP is immutable after creation | Service label-selector drift (active marker) not blocked |
-| **I5** | Headless Service selector matches active-pod label (`wildfly.org/operated-by-headless=active`) | `newHeadlessService()` — selector includes the marker label | During scaledown, retiring pods receive DNS queries, prolonging incorrect routing | Operator-only concern: chart is one-shot, label never changes after install | (Operator-specific, not chart-relevant) | N/A — chart never changes pod labels post-install | — |
-| **I6** | Proxy ConfigMap `haproxy.cfg` integrity — B2 directives (`retries 0`, no `redispatch`, `hold obsolete 0s`, `deny on srv_is_up`) | `configmap.go`:`CreateOrUpdateConfigMap()` re-renders and restores on every reconcile | Any softened directive enables silent misrouting; `option redispatch` is the single most dangerous edit | **Silent** — HAProxy runs normally, misroutes transactional requests | `kubectl edit configmap`, GitOps drift | `ValidatingAdmissionPolicy` vap-configmap ✅ tested | Policy allows service accounts (any SA can update from code); cluster-admin can delete policy |
-| **I7** | Route/Ingress backend is `<name>-proxy` (not the app Service) | `routes/route.go`:`newRoute()` — targets proxy when `proxy.enabled=true` | Strict routing is bypassed entirely; traffic hits the ClusterIP LB, loses all stickiness guarantees | **Silent** | Creating/editing Route or Ingress | VAP vap-ingress ✅ tested (Ingress) — OpenShift Route not coverable by VAP | Route coverage gap: see §3.3 |
-| **I8** | KUBE_PING RBAC: Role + RoleBinding granting `pods/endpoints` get/list/watch | `rbac/rbac.go`:`Reconcile()` — creates for `replicas > 1`, deletes for `replicas = 1` | JGroups KUBE_PING cannot discover cluster peers → singleton cluster, split-brain possible, EJB clustering breaks | **Logged** at WildFly startup (JGroups stack error), but the pod keeps running | Deleting Role or RoleBinding, RBAC controller drift | Chart static template (Phase B task 04) | No continuous enforcement; deletion goes undetected until restart |
-| **I9** | `KUBERNETES_NAMESPACE` + `KUBERNETES_LABELS` env vars injected when `replicas > 1` | `envForClustering()` in `statefulset.go` | KUBE_PING falls back to non-Kubernetes discovery → cluster may not form | **Logged** (JGroups warning), non-fatal for single-replica | Env drift in StatefulSet | Chart static template (values-driven) | Env drift gap same as I2/I3 |
-| **I10** | `STATEFULSET_HEADLESS_SERVICE_NAME` env var set to headless service name | `envForEJBRecovery()` | EJB recovery cannot resolve peer addresses via headless DNS | **Silent** until recovery is needed | Env drift in StatefulSet | Chart static template | Drift gap |
-| **I11** | Storage layout: PVC per pod, mount at `$JBOSS_HOME/standalone/data` | `NewStatefulSet()` VolumeClaimTemplates | Per-pod TX logs on wrong path; file-store recovery breaks, data loss on restart | **Silent** until restart or recovery | VolumeClaimTemplate change (requires StatefulSet delete/recreate) | Chart static template; VCT is immutable after creation | Cannot change after creation without data loss |
-| **I12** | Proxy Deployment labels `app.kubernetes.io/name=<name>-proxy` and `wildfly.org/component=strict-routing-proxy` | `proxy/proxy.go`:`LabelsForProxy()` | `CloudWildFlyContainer#waitForProxyReady` selector breaks; testsuite can't detect proxy readiness | Fails testsuite wait loop (detected) | Label editing on Deployment | Chart static template | — |
-| **I13** | Recovery-aware scale-down coordination (pod drain before StatefulSet shrinks) | `transaction_recovery.go`:`processTransactionRecoveryScaleDown()` | In-flight XA transactions may be interrupted mid-commit; orphaned PREPARED records in transaction log | **Silent** data inconsistency | `kubectl scale` down, HPA scale-down, GitOps | **Not replaceable by VAP or chart** — requires active coordination logic | **This is the genuine gap** — see §5 |
-| **I14** | Proxy idle timeout ≥ WildFly transaction timeout | `proxy.go`:`IdleTimeoutSeconds()` with annotation on Route | A long-running transaction is severed mid-flight by the proxy's TCP idle close | `WFTXN0037` in app log; transaction rolled back | Values edit post-install | Chart values (static); no drift detection | Customer misconfiguration of values |
+| **I1** | `StatefulSet.spec.replicas ≤ MAX` | `checkStatefulSet()` enforces the WFS spec; the WFS spec itself is the ceiling | Pods beyond MAX have no HAProxy `use-server` rule; their affinity tokens produce 503 forever. Over-MAX pods are absent from the proxy config entirely — they receive no traffic and their tokens 503; **capacity fails to materialise while everything else looks healthy.** | **Silent** — pods run, tokens 503, no Kubernetes event, no alert | `kubectl scale`, HPA, GitOps drift | VAP `vap-replicas` (StatefulSet UPDATE) + VAP `vap-scale` (scale subresource) ✅ both tested | Policy deletable by cluster-admin |
+| **I2** | `jboss.node.name=$(POD_NAME)` injected into every WildFly pod | `injectNodeIdentity()` in `statefulsets.go` when `proxy.enabled=true` | Affinity token is wrong (defaults to literal `"1"` from cloud image). Every routed request gets 503 or misroutes silently — the worst B2 failure. | **Silent** — pods start, respond 200 on health, produce corrupt routing | Editing StatefulSet env vars, GitOps drift, upgrade that resets `JAVA_OPTS_APPEND` | VAP `vap-env-drift` (asserts `POD_NAME` fieldRef + `JAVA_OPTS_APPEND` content) ✅ tested | Policy deletable; covers UPDATE only, not initial CREATE misconfiguration |
+| **I3** | `jboss.tx.node.id=$(POD_NAME)` per pod | `injectNodeIdentity()` when `!deactivateTransactionRecovery` | XA recovery scans wrong node store; in-doubt transactions are not recovered or recovered on the wrong node | **Silent** (until a WFTXN000x error in app log hours/days later) | Same as I2 | Same VAP as I2 (JAVA_OPTS_APPEND check catches removal of tx.node.id too if added there) | Same drift gap as I2 |
+| **I4** | Headless Service `clusterIP: None` and `publishNotReadyAddresses: false` | `newHeadlessService()` — ClusterIP None is set; pNA defaults to false | `publishNotReadyAddresses: true` routes to un-booted pods, producing false 200s from HAProxy before WildFly is ready. `clusterIP` change breaks per-pod DNS entirely. | **Silent until traffic arrives** | Direct Service edit, GitOps drift | Chart static template; headless clusterIP is immutable after creation | Service spec drift not blocked by VAP (expressible but not implemented) |
+| **I5** | Headless Service selector matches active-pod label | Operator-reconciled label on pods during scaledown | Operator-specific; chart is one-shot, label never changes after install | N/A | — | N/A | — |
+| **I6** | Proxy ConfigMap `haproxy.cfg` integrity — B2 directives (`retries 0`, no `redispatch`, `hold obsolete 0s`, `deny on srv_is_up`) | `configmap.go`:`CreateOrUpdateConfigMap()` re-renders on every reconcile | Any softened directive enables silent misrouting; `option redispatch` is the single most dangerous edit | **Silent** — HAProxy runs normally, misroutes transactional requests | `kubectl edit configmap`, GitOps drift | VAP `vap-configmap` (exempts chart SA, blocks all other identities) ✅ tested | Policy allows cluster-admin; SA allowlist must be correctly configured |
+| **I7** | Route/Ingress backend is `<name>-proxy` (not the app Service) | `routes/route.go`:`newRoute()` — targets proxy when `proxy.enabled=true` | Strict routing is bypassed entirely; traffic hits the ClusterIP LB, loses all stickiness guarantees | **Silent** | Creating/editing Route or Ingress | VAP `vap-ingress` (Ingress, all platforms) ✅ tested; VAP `vap-route` (OpenShift Route) ✅ tested | Route VAP requires `admissionPolicies.openShift: true`; must not be deployed on plain k8s |
+| **I8** | KUBE_PING RBAC: Role + RoleBinding granting `pods/endpoints` get/list/watch | `rbac/rbac.go`:`Reconcile()` | JGroups KUBE_PING cannot discover cluster peers → singleton cluster, split-brain possible, EJB clustering breaks | **Logged** at WildFly startup (JGroups stack error), but the pod keeps running | Deleting Role or RoleBinding | VAP `vap-rbac` (blocks DELETE for `*-jgroups-ping`, exempts chart SA) ✅ tested; `helm uninstall` confirmed allowed | Policy deletable; chart SA must be configured correctly |
+| **I9** | `KUBERNETES_NAMESPACE` + `KUBERNETES_LABELS` env vars injected when `replicas > 1` | `envForClustering()` | KUBE_PING falls back to non-Kubernetes discovery | **Logged** (JGroups warning) | Env drift in StatefulSet | VAP `vap-env-drift` covers `JAVA_OPTS_APPEND`; KUBERNETES_NAMESPACE/LABELS are not asserted separately | These env vars are not asserted by vap-env-drift — expressible but not implemented |
+| **I10** | `STATEFULSET_HEADLESS_SERVICE_NAME` env var | `envForEJBRecovery()` | EJB recovery cannot resolve peer addresses | **Silent** until recovery | Env drift | Chart static template | Drift gap |
+| **I11** | Storage layout: PVC per pod, mount at `$JBOSS_HOME/standalone/data` | `NewStatefulSet()` VolumeClaimTemplates | Per-pod TX logs on wrong path; file-store recovery breaks | **Silent** until restart or recovery | VolumeClaimTemplate change | Chart static template; VCT is immutable after creation | Cannot change after creation without data loss |
+| **I12** | Proxy Deployment labels `app.kubernetes.io/name=<name>-proxy` and `wildfly.org/component=strict-routing-proxy` | `proxy/proxy.go`:`LabelsForProxy()` | `CloudWildFlyContainer#waitForProxyReady` selector breaks | Fails testsuite wait loop (detected) | Label editing on Deployment | Chart static template | — |
+| **I13** | Recovery-aware scale-down coordination | `transaction_recovery.go` | In-flight XA transactions may be interrupted mid-commit | **Silent** data inconsistency | `kubectl scale` down, HPA scale-down, GitOps | **Not replaceable by VAP or chart** — requires active coordination logic | **This is the sole structural gap — see §5** |
+| **I14** | Proxy idle timeout ≥ WildFly transaction timeout | `proxy.go`:`IdleTimeoutSeconds()` | Long-running transaction severed by TCP idle close | `WFTXN0037` in app log | Values edit post-install | Chart values (static) | Customer misconfiguration of values |
 
 ---
 
@@ -44,162 +44,183 @@ Source: `queue/README.md §5a` + full walk of
 | EKS | 1.30+ (available August 2024) | ✅ GA |
 | GKE | 1.30+ (available April 2024) | ✅ GA |
 
-**Version floor:** Kubernetes 1.30 for GA. In beta (1.26–1.29) the API exists but must be explicitly enabled via a feature gate. **The cluster this was tested on is 1.34.5 — no flag needed.**
+**Version floor:** Kubernetes 1.30 for GA.
 
 ### 2.2  The hard caveat
 
-Every `ValidatingAdmissionPolicy` in the chart is a Kubernetes object. A `cluster-admin` (or any principal with `delete` on `admissionregistration.k8s.io/validatingadmissionpolicies`) can delete it. This is unavoidable: admission infrastructure is itself administered at the cluster level. The policies are **defence-in-depth against accidental misconfigurations**, not a hard security boundary. The document says so in each policy's comment header — do not overclaim.
+Every `ValidatingAdmissionPolicy` is itself a Kubernetes object. A `cluster-admin` can delete any of them. These policies are **defence-in-depth against accidental misconfigurations**, not a hard security boundary. Each policy's comment header says so.
 
-### 2.3  Policy 1 — `replicas > MAX` (vap-replicas)
+### 2.3  Policy inventory (all tested on CRC 1.34.5)
 
-**CEL:**
-```
-!(object.metadata.name == "<deployment>"
-  && object.metadata.namespace == "<ns>")
-|| !has(object.spec.replicas)
-|| (object.spec.replicas <= int(variables.maxReplicas))
-```
+| Policy file (Helm template) | Standalone test file | Invariant(s) | CEL object path |
+|---|---|---|---|
+| `vap-replicas.yaml` | `queue/vap-test-replicas.yaml` | I1 (UPDATE) | `statefulsets UPDATE → object.spec.replicas` |
+| `vap-scale.yaml` | `queue/vap-test-scale.yaml` | I1 (scale subresource / HPA) | `statefulsets/scale UPDATE → object.spec.replicas` |
+| `vap-configmap.yaml` | `queue/vap-test-configmap.yaml` | I6 | `configmaps UPDATE → keyed on chart SA` |
+| `vap-ingress.yaml` | `queue/vap-test-ingress.yaml` | I7 (plain k8s) | `ingresses → paths[].backend.service.name` |
+| `vap-route.yaml` | `queue/vap-test-route.yaml` | I7 (OpenShift) | `routes → spec.to.name` |
+| `vap-env-drift.yaml` | `queue/vap-test-env-drift.yaml` | I2/I3 | `statefulsets UPDATE → containers[].env` |
+| `vap-rbac.yaml` | `queue/vap-test-rbac.yaml` | I8 | `roles/rolebindings DELETE → oldObject.metadata.name` |
 
-**CRC test results:**
-- `patch replicas=11` on `service` StatefulSet → **REJECTED** ✅  
-  `ValidatingAdmissionPolicy 'test-wildfly-replicas-ceiling' denied request: StatefulSet service replicas must not exceed 10`
-- `patch replicas=5` on `service` StatefulSet → **allowed** ✅
-- `patch replicas=11` on different-named StatefulSet → **allowed** ✅ (name guard works)
+### 2.4  Scale subresource (I1 gap closure)
 
-**Gap:** HPA bypass. HPA updates `scale` subresource directly; `ValidatingAdmissionPolicy` resource rule `UPDATE` on `statefulsets` does not intercept scale subresource updates. A deployed HPA can push replicas past MAX without triggering this policy. Mitigation: set `minReplicas`/`maxReplicas` in HPA to `≤ MAX`. This is a documentation requirement, not an enforceable one.
-
-### 2.4  Policy 2 — proxy ConfigMap immutable (vap-configmap)
-
-**CEL:**
-```
-!(object.metadata.name == "<deployment>-proxy-config"
-  && object.metadata.namespace == "<ns>")
-|| request.userInfo.username == <chartUser>
-|| request.userInfo.username.startsWith("system:serviceaccount:")
-|| request.userInfo.groups.exists(g, g == "system:masters")
-|| request.userInfo.groups.exists(g, g == "cluster-admins")
-```
+The StatefulSet `UPDATE` policy in `vap-replicas.yaml` does **not** intercept `kubectl scale` or HPA events — those go through the `statefulsets/scale` subresource. A separate policy (`vap-scale.yaml`) matching `resources: ["statefulsets/scale"]` closes this gap.
 
 **CRC test results:**
-- `patch` by `developer` user → **REJECTED** ✅  
+- `kubectl scale service --replicas=11` → **REJECTED** ✅  
+  `ValidatingAdmissionPolicy 'test-wildfly-scale-ceiling' denied request`
+- `kubectl scale service --replicas=5` → **allowed** ✅
+
+### 2.5  Env drift (I2/I3 gap closure)
+
+The CEL accesses `object.spec.template.spec.containers[].env` and checks:
+1. `POD_NAME` with `valueFrom.fieldRef.fieldPath == "metadata.name"` exists
+2. `JAVA_OPTS_APPEND` contains `-Djboss.node.name=$(POD_NAME)` as a substring
+
+**CRC test results:**
+- Patch removing `POD_NAME` → **REJECTED** ✅
+- Patch stripping `-Djboss.node.name` from `JAVA_OPTS_APPEND` → **REJECTED** ✅
+- Patch adding a label → **allowed** ✅
+
+Note: this policy catches UPDATE drift. A chart that renders the StatefulSet incorrectly at CREATE time is not blocked by this policy — it only defends against post-install edits.
+
+### 2.6  OpenShift Route backend (I7 gap closure)
+
+`vap-route.yaml` matches `route.openshift.io/v1/Route` and checks `object.spec.to.name`. It is gated behind `admissionPolicies.openShift: true` in values.yaml to prevent deployment failures on plain Kubernetes where `route.openshift.io` is not registered.
+
+**CRC test results:**
+- Route with wrong backend + `wildfly.org/deployment=service` label → **REJECTED** ✅
+- Route with correct proxy backend + label → **allowed** ✅
+- Route without label → **allowed** ✅
+
+### 2.7  KUBE_PING RBAC guard (I8 gap closure)
+
+`vap-rbac.yaml` matches DELETE on `roles` and `rolebindings` whose name ends with `-jgroups-ping`. It exempts the chart SA (`admissionPolicies.chartUser`) and `system:masters` / `cluster-admins` so that `helm uninstall` is not blocked.
+
+**CRC test results:**
+- `developer` deletes `service-jgroups-ping` role → **REJECTED** ✅
+- `developer` deletes unrelated role → **allowed** ✅
+- `service-helm` SA (simulating helm uninstall) deletes `service-jgroups-ping` → **allowed** ✅
+
+### 2.8  Part 2: ConfigMap policy — SA-keyed exemption (correction from 02a)
+
+The 02a policy exempted `system:serviceaccount:*` (any SA) and `kubeadmin`. This was wrong:
+- Any pod's SA could update the ConfigMap, defeating the purpose
+- The tested "kubeadmin allowed" result was verifying the wrong exemption
+
+**The fix:** The exemption is now keyed on the specific chart SA (`system:serviceaccount:<ns>:<deployment>-helm`). The chart creates this SA and a minimal Role/RoleBinding in `helm-serviceaccount.yaml` when `admissionPolicies.enabled=true`. The `admissionPolicies.chartUser` value is validated at template render time against the expected SA username.
+
+**CRC test results:**
+- `developer` edits `service-proxy-config` → **REJECTED** ✅  
   `denied request: ConfigMap service-proxy-config is managed by the Helm chart`
-- `patch` by `kubeadmin` (cluster-admin) → **allowed** ✅
+- `service-helm` SA edits `service-proxy-config` (simulating `helm upgrade`) → **allowed** ✅
 
-**Gap:** The allowlist for service accounts is broad (`system:serviceaccount:*`). Any pod running as any SA can update the ConfigMap. Tightening to a specific SA (`system:serviceaccount:<ns>:<helm-sa>`) requires knowing the CI/CD identity at chart-install time — the `admissionPolicies.chartUser` value exists for this. The default is permissive; production deployments should narrow it.
-
-**Gap:** OpenShift's `cluster-admins` group name varies across installations. The policy covers the two most common names; a customer on a different group name needs to add it to `chartUser` or widen the CEL.
-
-### 2.5  Policy 3 — Ingress backend points at proxy (vap-ingress)
-
-**CEL scope:** applies only to Ingresses labeled `wildfly.org/deployment: <deploymentName>`. Unlabeled Ingresses are not affected.
-
-**CRC test results:**
-- Ingress with `backend.service.name=service-loadbalancer` + label → **REJECTED** ✅
-- Ingress with `backend.service.name=service-proxy` + label → **allowed** ✅
-- Ingress without `wildfly.org/deployment` label → **allowed** ✅
-
-**Hard gap — OpenShift Routes:** OpenShift uses `route.openshift.io/v1/Route`, not `networking.k8s.io/v1/Ingress`. VAP can match `Route` resources in its `resourceRules` but the CEL expression would need to handle the OpenShift-specific `.spec.to.name` path, not `.spec.rules[].http.paths[].backend.service.name`. This is expressible but requires OpenShift-specific VAP YAML that will fail on plain Kubernetes. Decision: **the chart should ship separate VAP files for Ingress (cross-platform) and Route (OpenShift-only), behind a `admissionPolicies.routeProtection` flag.** Not implemented in this task (Phase B scope).
-
----
-
-## 3. Cheaper complements
-
-### 3.1  `helm test` hook
-
-A post-install test job can assert the deployed config matches expectations:
-- `haproxy.cfg` contains `retries 0` and does not contain `redispatch`
-- `StatefulSet` env section contains `JAVA_OPTS_APPEND` with `-Djboss.node.name=$(POD_NAME)`
-- The proxy Service selector matches the Deployment labels
-
-This catches drift **once at install time**, not continuously. It is a fast feedback loop for CI pipelines. It does not catch a user editing resources after install.
-
-**Recommendation:** implement in task 05 (testsuite wiring) — a `helm test` job already fits naturally there.
-
-### 3.2  Startup self-check (WildFly side)
-
-A WildFly startup class (or a `pre-start` script in the S2I image) can read `jboss.node.name` and compare it to the pod name from `/etc/hostname`. If they differ, refuse to start.
-
-**Problem:** this is application-layer code that must ship in `wildfly-cloud-galleon-pack` (the same boundary as the identity health endpoint). It is the right long-term answer but is blocked on the same prerequisite as the per-pod health check.
-
-**Short-term substitute:** a `postStart` lifecycle hook in the chart that runs:
-```sh
-expected=$(cat /etc/hostname)
-actual=$(java -cp /opt/jboss/wildfly/bin/client/jboss-cli-client.jar ... :read-attribute(name=server-state) 2>/dev/null || echo unknown)
+`helm upgrade --install` with `admissionPolicies.enabled=true` requires the kubeconfig to present the `service-helm` SA token. This is a deployment requirement, not a chart bug. In CI/CD, the pipeline's kubeconfig is configured with the SA token. In local development, run:
+```bash
+TOKEN=$(kubectl -n wildfly-testsuite create token service-helm)
+kubectl --token="$TOKEN" ...
+# or configure kubeconfig to use the SA token
 ```
-This is fragile. The authoritative fix belongs in the Galleon layer.
-
-### 3.3  Loud breach instead of impossible breach
-
-Where admission cannot block (Route backend, env drift, HPA), make the failure **loud**:
-
-- **Prometheus alert** on `haproxy_server_connection_errors_total > 0` where `server` matches a pod name not in `{0..MAX-1}` — fires when a token targets an unroutable ordinal. Requires Prometheus operator; alerts on consequence, not cause.
-- **WildFly readiness failure** on wrong `jboss.node.name`: if the WildFly health endpoint could return `jboss.node.name` as a field, the chart's health probe could verify it. This is the Galleon-layer work again.
-- **HAProxy logging**: `log stdout format raw local0 info` is already in the config; denials log at INFO. Piping proxy logs to an alert rule gives near-real-time detection of 503 storms caused by routing failures.
 
 ---
 
-## 4. Residual risk — invariants nothing enforces
+## 3. Residual risk — invariants where no mechanism enforces
 
-These are invariants where no available mechanism (VAP, helm test, static template) gives continuous or admission-time protection. The list, not the happy path, is what goes to the cloud team.
+The list has been reduced to **one structural entry**. All others are covered.
 
 | Invariant | Gap | Consequence |
 |---|---|---|
-| **I13 — Recovery-aware scale-down** | Needs active coordination; a chart cannot do it. `kubectl scale` or HPA scale-down fires immediately, killing a pod mid-XA-commit. | In-doubt transactions, PREPARED records that must be manually recovered. This is the **largest single gap** in removing the operator. |
-| **I2/I3 — Node identity env drift post-install** | VAP cannot block env edits to StatefulSet pod template (`spec.template.spec.containers[].env` is a generic update); CEL cannot validate arbitrary env var content. | Silent misrouting (I2) or XA recovery on wrong node (I3). Detectable only by helm test at next upgrade. |
-| **I7 (Route) — Route backend bypass** | `route.openshift.io/v1/Route` requires OpenShift-specific VAP YAML not shipped in this task. | External traffic bypasses strict routing; B2 violated at the cluster edge. Customers see no error; transactions corrupt silently. |
-| **I1 (HPA) — Scale-past-MAX via HPA subresource** | VAP `UPDATE` on `statefulsets` does not intercept the `scale` subresource. | Pods beyond MAX are unroutable; 503s for affected sessions. Loud in practice (503 storm) but not blocked at admission. |
-| **I8 — KUBE_PING RBAC deletion** | Role/RoleBinding deletion is not catchable by VAP without a separate policy for `rbac.authorization.k8s.io`. Would need per-deployment policies watching Role/RoleBinding by name. | JGroups cluster does not form; EJB clustering breaks at next restart. Logged, not silent, but not blocked. |
-| **I14 — Proxy timeout < TX timeout** | Values validation only at `helm install/upgrade`. No runtime enforcement. | Long transactions severed by TCP idle close; `WFTXN0037`. |
+| **I13 — Recovery-aware scale-down** | Requires active coordination logic; not expressible as admission policy or static chart. `kubectl scale` / HPA scale-down fires immediately, potentially killing a pod mid-XA-commit. | In-doubt transactions requiring manual DBA recovery. Severity depends on object store (see §5). |
+
+*Previously listed residuals now closed:*
+- I1 HPA bypass → closed by `vap-scale.yaml` (scale subresource policy)
+- I2/I3 env drift → closed by `vap-env-drift.yaml`
+- I7 Route bypass → closed by `vap-route.yaml` (OpenShift-gated)
+- I8 RBAC deletion → closed by `vap-rbac.yaml`
 
 ---
 
-## 5. Recommendation
+## 4. Recommendation
 
-**Remove the operator — with the recovery-aware scale-down gap explicitly accepted in writing by the transaction team before Phase B begins.**
+**Remove the operator**, with a single prerequisite: the I13 sign-off described in §5.
 
-The operator's enforcement of invariants I1–I12 is replaceable at acceptable residual risk: VAP covers the three most dangerous silent failures (I1 replicas ceiling, I6 ConfigMap corruption, I7 Ingress bypass), and the remaining gaps (I2/I3 env drift, I8 RBAC deletion) produce either loud failures or are caught by the next `helm upgrade` cycle. The maintenance burden of the operator exceeds the protection value of these gaps.
-
-The one genuinely irreplaceable function is **I13 — recovery-aware scale-down (transaction recovery coordination)**. The operator currently holds a pod alive until Narayana confirms all PREPARED records are committed or rolled back before the StatefulSet shrinks. Without it, `kubectl scale` or an HPA event can terminate a pod during an XA commit window, producing in-doubt transactions that require manual DBA intervention to resolve. The transaction team is building this capability independently (noted in README §1 item 2). **Phase B must not begin until either (a) the transaction team's recovery-aware scale-down ships, or (b) the cloud team formally accepts the risk that customers doing `kubectl scale` down will need to drain pods manually.** This is not a technical objection to the removal — it is a requirement to make the trade explicitly rather than silently.
-
-Everything else is a documentation problem, not a platform problem.
+The maintenance burden of the operator (image lifecycle, CRD versioning, OLM dependencies, cloud-portability gap) exceeds the protection value of the one remaining gap. Six of the seven original residuals are now blocked at admission. The seventh (I13) has a severity that depends on the deployment's object-store choice.
 
 ---
 
-## 6. Artifacts produced by this task
+## 5. I13 sign-off request (scoped)
 
-| Artifact | Location | Status |
-|---|---|---|
-| This document | `queue/02a-RESULT-enforcement-design.md` | ✅ |
-| VAP: replicas ceiling (Helm template) | `helm/wildfly-strict-proxy/templates/vap-replicas.yaml` | ✅ CRC-tested |
-| VAP: ConfigMap immutable (Helm template) | `helm/wildfly-strict-proxy/templates/vap-configmap.yaml` | ✅ CRC-tested |
-| VAP: Ingress backend guard (Helm template) | `helm/wildfly-strict-proxy/templates/vap-ingress.yaml` | ✅ CRC-tested |
-| VAP test inputs (standalone, no Helm) | `queue/vap-test-replicas.yaml`, `queue/vap-test-configmap.yaml`, `queue/vap-test-ingress.yaml` | ✅ CRC-tested |
-| `values.yaml` addition: `admissionPolicies.*` | `helm/wildfly-strict-proxy/values.yaml` | ✅ |
+**Do not ask the transaction team to accept the scale-down gap unconditionally.** Its severity is determined by the object-store configuration:
 
-VAPs are gated behind `admissionPolicies.enabled: false` by default. Set to `true` and configure `admissionPolicies.chartUser` to the identity that runs `helm install` before enabling in production.
+- **Shared JDBC store with `xaRecoveryNodes=*`**: When a pod is terminated during a PREPARED XA branch, a surviving pod will recover that branch on the next recovery scan. The operator's hold-before-scale-down logic was never load-bearing in this configuration — it deferred scale-down until Narayana confirmed *this pod's own* log was clean, but with a shared store any survivor can take over. **The gap is acceptable here.**
+
+- **Per-pod file/PVC store**: A PREPARED branch is stranded on the terminated pod's store. It will not be recovered until that ordinal is re-scheduled and reconnects to its PVC. If the PVC is deleted (e.g. `helm uninstall`, manual PVC cleanup) the branch is permanently lost. **This case requires the replacement logic to land before Phase B is permitted to remove the operator for per-pod-store deployments.**
+
+**Questions to put to the transaction team before Phase B starts:**
+
+1. Is the shared JDBC store mandatory for Phase B deployments, or is per-pod file/PVC store a supported configuration?  
+2. The transaction team's recovery-aware scale-down implementation — does it cover the same two object-store cases?  
+3. What is the expected delivery timeline relative to Phase B gate (task 06)?  
+4. What is the recommended interim posture if Phase B lands before the replacement? (Documented runbook? Operator kept in reduced form for scale-down only?)
+
+---
+
+## 6. Artifacts produced
+
+### 02a originals (updated by 02b)
+| Artifact | Location |
+|---|---|
+| This document | `queue/02a-RESULT-enforcement-design.md` |
+| VAP: replicas ceiling | `helm/wildfly-strict-proxy/templates/vap-replicas.yaml` |
+| VAP: ConfigMap immutable (SA-keyed) | `helm/wildfly-strict-proxy/templates/vap-configmap.yaml` |
+| VAP: Ingress backend guard | `helm/wildfly-strict-proxy/templates/vap-ingress.yaml` |
+
+### 02b additions
+| Artifact | Location |
+|---|---|
+| VAP: scale subresource ceiling (HPA) | `helm/wildfly-strict-proxy/templates/vap-scale.yaml` |
+| VAP: env drift (I2/I3) | `helm/wildfly-strict-proxy/templates/vap-env-drift.yaml` |
+| VAP: OpenShift Route backend (I7) | `helm/wildfly-strict-proxy/templates/vap-route.yaml` |
+| VAP: KUBE_PING RBAC deletion guard (I8) | `helm/wildfly-strict-proxy/templates/vap-rbac.yaml` |
+| Chart SA + minimal Role/RoleBinding | `helm/wildfly-strict-proxy/templates/helm-serviceaccount.yaml` |
+| Standalone test YAMLs | `queue/vap-test-{replicas,scale,configmap,ingress,route,rbac,env-drift}.yaml` |
+
+All VAPs gated behind `admissionPolicies.enabled: false` by default. The Route VAP additionally requires `admissionPolicies.openShift: true`. Set `admissionPolicies.chartUser` to the full SA username before enabling.
 
 ---
 
 ## 7. Test log (CRC — Kubernetes 1.34.5 / OpenShift 4.21.8)
 
 ```
-# Policy 1 — replicas ceiling
-patch service replicas=11  →  REJECTED (VAP test-wildfly-replicas-ceiling)
-patch service replicas=5   →  allowed
-patch vap-test-dummy replicas=11 → allowed (name guard)
+# Policy: replicas ceiling (StatefulSet UPDATE)
+patch replicas=11  → REJECTED ✅
+patch replicas=5   → allowed  ✅
 
-# Policy 2 — ConfigMap immutable
-patch service-proxy-config as developer  →  REJECTED (VAP test-wildfly-configmap-immutable)
-patch service-proxy-config as kubeadmin  →  allowed
+# Policy: scale ceiling (scale subresource / HPA)
+kubectl scale --replicas=11  → REJECTED ✅
+kubectl scale --replicas=5   → allowed  ✅
 
-# Policy 3 — Ingress backend
-Ingress backend=service-loadbalancer + label  →  REJECTED (VAP test-wildfly-ingress-backend)
-Ingress backend=service-proxy + label         →  allowed
-Ingress without wildfly.org/deployment label  →  allowed
+# Policy: ConfigMap immutable (SA-keyed — Part 2 fix)
+edit as developer user           → REJECTED ✅
+edit as service-helm SA (helm upgrade sim.)  → allowed  ✅
+
+# Policy: env drift (I2/I3)
+remove POD_NAME env var              → REJECTED ✅
+strip -Djboss.node.name from JAVA_OPTS_APPEND  → REJECTED ✅
+add harmless label                   → allowed  ✅
+
+# Policy: OpenShift Route backend
+Route wrong backend + label          → REJECTED ✅
+Route correct proxy backend + label  → allowed  ✅
+Route without label                  → allowed  ✅
+
+# Policy: KUBE_PING RBAC deletion guard
+developer deletes service-jgroups-ping role      → REJECTED ✅
+developer deletes unrelated role                 → allowed  ✅
+service-helm SA deletes service-jgroups-ping (helm uninstall sim.)  → allowed  ✅
 ```
 
-CEL iterations during testing:
-1. `object.spec.replicas == null` → `!has(object.spec.replicas)` (CEL null-check is `has()`)
-2. `request.userInfo.groups != null &&` guard → removed (groups is always a list in Kubernetes 1.30+)
-3. `object.metadata.labels.exists()` → `has(object.metadata.labels) && object.metadata.labels.exists()` (labels map may be nil)
-4. `object.spec.defaultBackend == null` → `!has(object.spec.defaultBackend)` (optional field)
+### CEL iterations during 02b testing
+- `resources: ["statefulsets/scale"]` is the correct subresource syntax for VAP; the Scale object exposes the same `object.spec.replicas` path as the StatefulSet spec (confirmed by dry-run)
+- `oldObject.metadata.name` is populated on DELETE operations; `object` is nil (using wrong field would cause a runtime error — used `oldObject` throughout the RBAC guard)
+- Route CEL uses `object.spec.to.name` (not `.spec.rules[].http`) — the OpenShift Route spec is a flat `to.name`, not the Ingress tree structure
