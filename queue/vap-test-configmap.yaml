@@ -1,0 +1,34 @@
+# Test VAP 2: reject mutations of the proxy ConfigMap by non-admin users
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: test-wildfly-configmap-immutable
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - apiGroups:   [""]
+      apiVersions: ["v1"]
+      resources:   ["configmaps"]
+      operations:  ["UPDATE"]
+  validations:
+    - expression: >
+        !(object.metadata.name == "service-proxy-config"
+          && object.metadata.namespace == "wildfly-testsuite")
+        || request.userInfo.username == "system:admin"
+        || request.userInfo.username == "kubeadmin"
+        || request.userInfo.username.startsWith("system:serviceaccount:")
+        || request.userInfo.groups.exists(g, g == "system:masters")
+        || request.userInfo.groups.exists(g, g == "cluster-admins")
+      message: >
+        ConfigMap service-proxy-config is managed by the Helm chart and must not be edited directly.
+        Editing it can silently break B2 (strict per-pod routing).
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: test-wildfly-configmap-immutable
+spec:
+  policyName: test-wildfly-configmap-immutable
+  validationActions: [Deny]

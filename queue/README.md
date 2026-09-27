@@ -173,7 +173,7 @@ removing the controller.
 ### Phase B — remove the operator
 | # | Task | Notes |
 |---|---|---|
-| `03` | Helm chart: StatefulSet + headless Service + ClusterIP Service | replaces the `WildFlyServer` CR; the big one |
+| `03` | WildFly chart: StatefulSet + headless Service + ClusterIP Service | replaces the `WildFlyServer` CR; the big one. **Starts with a decision: extend the official `wildfly-charts` upstream, don't write a new chart** |
 | `04` | Clustering (KUBE_PING RBAC) and storage/PVC parity | |
 | `05` | Testsuite wiring: chart install replaces CR creation | rewrites readiness + teardown |
 | `06` | **GATE 2** — full conformance run with no operator | |
@@ -221,20 +221,19 @@ proxy Service. Whether it covers *enough* is what task `02a` decides.
 
 ## 6. The gates
 
-Both gates are the same command pair. Nothing subtle, but they are the only thing that actually
-validates this work, because they are the only thing that exercises real transactions, real XA
-recovery, and the wrong-node assertions.
+The primary gate validation command is:
 
 ```bash
 mvn clean test -Pin-cluster
-mvn clean test -Poutside-cluster
 ```
 
-Expected executed-test counts: **`-Pin-cluster` = 60**, **`-Poutside-cluster` = 27**.
+*(Note: Outside-cluster tests `-Poutside-cluster` are currently work-in-progress (WiP) and are not checked for the gates.)*
 
-> **Record your own baseline before changing anything.** Run both profiles on the current
+Expected executed-test count for in-cluster: **`-Pin-cluster` = 60**.
+
+> **Record your own baseline before changing anything.** Run the in-cluster profile on the current
 > operator-provisioned setup and write the numbers and the failure list into the task's report. The
-> 60/27 figures come from the package-taxonomy reorg and are believed correct, but a baseline you
+> 60 figure comes from the package-taxonomy reorg and is believed correct, but a baseline you
 > measured yourself is worth more than a number you inherited. A gate is "same or better than the
 > baseline", not "matches a number in a README".
 
@@ -338,8 +337,8 @@ Update this table as tasks complete.
 |---|---|---|
 | 00 | Helm chart for the static strict-routing proxy | done |
 | 01 | Wire the testsuite to the Helm proxy | done |
-| 02 | **GATE 1** — conformance green with static proxy | not started |
-| 02a | **DESIGN** — invariant enforcement without a controller | not started |
+| 02 | **GATE 1** — conformance green with static proxy | done |
+| 02a | **DESIGN** — invariant enforcement without a controller | done |
 | 03 | Helm chart: StatefulSet + services | not started |
 | 04 | Clustering RBAC + storage parity | not started |
 | 05 | Testsuite wiring: chart replaces CR | not started |

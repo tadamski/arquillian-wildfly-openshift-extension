@@ -1,0 +1,55 @@
+{{- if .Values.admissionPolicies.enabled -}}
+# ValidatingAdmissionPolicy: reject an Ingress whose backend is not the proxy Service.
+# Without this, a customer pointing an Ingress at the app Service bypasses strict routing entirely.
+# NOTE: OpenShift uses Routes, not Ingresses — this policy covers Ingresses only (AKS/EKS/GKE/plain-k8s).
+# NOTE: a cluster-admin can delete this policy — see caveats in 02a-RESULT-enforcement-design.md.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ include "wildfly-strict-proxy.fullname" . }}-ingress-backend
+  labels:
+    app.kubernetes.io/name: {{ include "wildfly-strict-proxy.fullname" . }}
+    wildfly.org/component: strict-routing-proxy
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - apiGroups:   ["networking.k8s.io"]
+      apiVersions: ["v1"]
+      resources:   ["ingresses"]
+      operations:  ["CREATE", "UPDATE"]
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ include "wildfly-strict-proxy.namespace" . | quote }}
+  variables:
+    - name: proxyService
+      expression: {{ include "wildfly-strict-proxy.fullname" . | quote }}
+  validations:
+    - expression: >
+        !(has(object.metadata.labels) && object.metadata.labels.exists(k, k == "wildfly.org/deployment" && object.metadata.labels[k] == {{ .Values.deploymentName | quote }}))
+        ||
+        (
+          (!has(object.spec.defaultBackend)
+           || object.spec.defaultBackend.service.name == variables.proxyService)
+          &&
+          (!has(object.spec.rules) || object.spec.rules.all(r,
+            !has(r.http) || r.http.paths.all(p,
+              p.backend.service.name == variables.proxyService)))
+        )
+      message: >
+        All Ingress backends for deployment {{ .Values.deploymentName }} must point to the proxy
+        Service {{ include "wildfly-strict-proxy.fullname" . }}, not directly to the app Service.
+        Bypassing the proxy silently disables strict per-pod routing (B2 violation).
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ include "wildfly-strict-proxy.fullname" . }}-ingress-backend
+  labels:
+    app.kubernetes.io/name: {{ include "wildfly-strict-proxy.fullname" . }}
+    wildfly.org/component: strict-routing-proxy
+spec:
+  policyName: {{ include "wildfly-strict-proxy.fullname" . }}-ingress-backend
+  validationActions: [Deny]
+{{- end -}}

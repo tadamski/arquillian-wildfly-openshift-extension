@@ -1,0 +1,36 @@
+# Test VAP 1: reject StatefulSet.spec.replicas > maxReplicas
+# This is the standalone test form; the Helm chart templates the same policy per-deployment.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: test-wildfly-replicas-ceiling
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - apiGroups:   ["apps"]
+      apiVersions: ["v1"]
+      resources:   ["statefulsets"]
+      operations:  ["CREATE", "UPDATE"]
+  variables:
+    - name: maxReplicas
+      expression: "10"
+  validations:
+    - expression: >
+        !(object.metadata.name == "service"
+          && object.metadata.namespace == "wildfly-testsuite")
+        || (object.spec.replicas == null)
+        || (object.spec.replicas <= int(variables.maxReplicas))
+      message: >
+        StatefulSet service replicas must not exceed 10
+        (the static HAProxy config only pre-declares ordinals 0..9).
+        Pods beyond that ceiling will be unroutable.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: test-wildfly-replicas-ceiling
+spec:
+  policyName: test-wildfly-replicas-ceiling
+  validationActions: [Deny]

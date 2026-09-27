@@ -1,0 +1,45 @@
+{{- if .Values.admissionPolicies.enabled -}}
+# ValidatingAdmissionPolicy: reject StatefulSet.spec.replicas > maxReplicas.
+# Kubernetes GA in 1.30 (admissionregistration.k8s.io/v1).
+# NOTE: a cluster-admin can delete this policy. It is defence-in-depth, not a hard security boundary.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ include "wildfly-strict-proxy.fullname" . }}-replicas-ceiling
+  labels:
+    app.kubernetes.io/name: {{ include "wildfly-strict-proxy.fullname" . }}
+    wildfly.org/component: strict-routing-proxy
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - apiGroups:   ["apps"]
+      apiVersions: ["v1"]
+      resources:   ["statefulsets"]
+      operations:  ["CREATE", "UPDATE"]
+  variables:
+    - name: maxReplicas
+      expression: "{{ .Values.maxReplicas }}"
+  validations:
+    - expression: >
+        !(object.metadata.name == {{ .Values.deploymentName | quote }}
+          && object.metadata.namespace == {{ include "wildfly-strict-proxy.namespace" . | quote }})
+        || !has(object.spec.replicas)
+        || (object.spec.replicas <= int(variables.maxReplicas))
+      message: >
+        StatefulSet {{ .Values.deploymentName }} replicas must not exceed {{ .Values.maxReplicas }}
+        (the static HAProxy config only pre-declares ordinals 0..{{ sub .Values.maxReplicas 1 }}).
+        Pods beyond that ceiling will be unroutable.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ include "wildfly-strict-proxy.fullname" . }}-replicas-ceiling
+  labels:
+    app.kubernetes.io/name: {{ include "wildfly-strict-proxy.fullname" . }}
+    wildfly.org/component: strict-routing-proxy
+spec:
+  policyName: {{ include "wildfly-strict-proxy.fullname" . }}-replicas-ceiling
+  validationActions: [Deny]
+{{- end -}}

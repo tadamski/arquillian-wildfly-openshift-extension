@@ -1,0 +1,43 @@
+# Test VAP 3: reject Ingress whose backend is not the proxy service
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: test-wildfly-ingress-backend
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - apiGroups:   ["networking.k8s.io"]
+      apiVersions: ["v1"]
+      resources:   ["ingresses"]
+      operations:  ["CREATE", "UPDATE"]
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: "wildfly-testsuite"
+  variables:
+    - name: proxyService
+      expression: "'service-proxy'"
+  validations:
+    - expression: >
+        !(has(object.metadata.labels) && object.metadata.labels.exists(k, k == "wildfly.org/deployment" && object.metadata.labels[k] == "service"))
+        ||
+        (
+          (!has(object.spec.defaultBackend)
+           || object.spec.defaultBackend.service.name == variables.proxyService)
+          &&
+          (!has(object.spec.rules) || object.spec.rules.all(r,
+            !has(r.http) || r.http.paths.all(p,
+              p.backend.service.name == variables.proxyService)))
+        )
+      message: >
+        All Ingress backends for deployment service must point to the proxy Service service-proxy,
+        not directly to the app Service. Bypassing the proxy silently disables strict routing.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: test-wildfly-ingress-backend
+spec:
+  policyName: test-wildfly-ingress-backend
+  validationActions: [Deny]
