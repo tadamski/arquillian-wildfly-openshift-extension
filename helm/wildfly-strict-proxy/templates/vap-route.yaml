@@ -27,10 +27,10 @@ spec:
     - expression: >
         !(has(object.metadata.labels)
           && object.metadata.labels.exists(k, k == "wildfly.org/deployment"
-               && object.metadata.labels[k] == {{ .Values.deploymentName | quote }}))
+               && object.metadata.labels[k] == {{ include "wildfly-strict-proxy.deploymentName" . | quote }}))
         || object.spec.to.name == {{ include "wildfly-strict-proxy.fullname" . | quote }}
       message: >
-        Route labeled wildfly.org/deployment={{ .Values.deploymentName }} must target the proxy
+        Route labeled wildfly.org/deployment={{ include "wildfly-strict-proxy.deploymentName" . }} must target the proxy
         Service ({{ include "wildfly-strict-proxy.fullname" . }}), not the app Service.
         Bypassing the proxy silently disables strict per-pod routing (B2).
 ---

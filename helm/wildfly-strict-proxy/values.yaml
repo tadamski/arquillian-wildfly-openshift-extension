@@ -1,8 +1,11 @@
 # Default values for wildfly-strict-proxy.
 # This is a YAML-formatted file.
 
-# Name of the WildFly deployment (e.g. "service", "backend", "sessionsync", "client")
-deploymentName: service
+# Name of the WildFly deployment (e.g. "service", "backend", "sessionsync", "client").
+# When empty (the default), the chart uses .Release.Name so that standalone installs
+# (helm install service ./wildfly-strict-proxy) and sub-chart installs via wildfly-app
+# both work without an explicit --set.
+deploymentName: ""
 
 # Kubernetes namespace (defaults to Release namespace if empty)
 namespace: ""
@@ -10,8 +13,11 @@ namespace: ""
 # Maximum ordinal ceiling for pre-declared servers (0..maxReplicas-1)
 maxReplicas: 10
 
-# Name of the per-pod-DNS headless Service
-headlessService: service-headless
+# Name of the per-pod-DNS headless Service.
+# When empty (the default), the chart derives "<deploymentName>-headless" automatically,
+# which matches what wildfly-app renders.  Override only if you are pointing the proxy
+# at a headless Service created outside of wildfly-app.
+headlessService: ""
 
 # Cluster DNS domain
 clusterDomain: cluster.local

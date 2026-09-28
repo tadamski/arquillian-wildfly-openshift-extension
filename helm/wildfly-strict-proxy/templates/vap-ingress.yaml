@@ -27,7 +27,7 @@ spec:
       expression: {{ printf "'%s'" (include "wildfly-strict-proxy.fullname" .) | quote }}
   validations:
     - expression: >
-        !(has(object.metadata.labels) && object.metadata.labels.exists(k, k == "wildfly.org/deployment" && object.metadata.labels[k] == {{ .Values.deploymentName | quote }}))
+        !(has(object.metadata.labels) && object.metadata.labels.exists(k, k == "wildfly.org/deployment" && object.metadata.labels[k] == {{ include "wildfly-strict-proxy.deploymentName" . | quote }}))
         ||
         (
           (!has(object.spec.defaultBackend)
@@ -38,7 +38,7 @@ spec:
               p.backend.service.name == variables.proxyService)))
         )
       message: >
-        All Ingress backends for deployment {{ .Values.deploymentName }} must point to the proxy
+        All Ingress backends for deployment {{ include "wildfly-strict-proxy.deploymentName" . }} must point to the proxy
         Service {{ include "wildfly-strict-proxy.fullname" . }}, not directly to the app Service.
         Bypassing the proxy silently disables strict per-pod routing (B2 violation).
 ---

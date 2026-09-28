@@ -33,7 +33,7 @@ spec:
         || request.userInfo.username == "system:serviceaccount:kube-system:generic-garbage-collector"
         || request.userInfo.username == "system:serviceaccount:kube-system:namespace-controller"
       message: >
-        The KUBE_PING RBAC ({{ .Values.deploymentName }}-jgroups-ping) must not be deleted directly.
+        The KUBE_PING RBAC ({{ include "wildfly-strict-proxy.deploymentName" . }}-jgroups-ping) must not be deleted directly.
         Deleting it silently breaks JGroups cluster discovery at next pod restart (I8).
         Use helm uninstall to remove the whole deployment.
         The chart SA ({{ .Values.admissionPolicies.chartUser }}) is exempt.

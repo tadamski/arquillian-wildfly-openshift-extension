@@ -1,6 +1,6 @@
-{{- $deployment := .Values.deploymentName -}}
+{{- $deployment := include "wildfly-strict-proxy.deploymentName" . -}}
 {{- $ns := include "wildfly-strict-proxy.namespace" . -}}
-{{- $headless := .Values.headlessService -}}
+{{- $headless := include "wildfly-strict-proxy.headlessService" . -}}
 {{- $domain := .Values.clusterDomain -}}
 {{- $port := .Values.backendPort -}}
 {{- $healthPort := .Values.healthPort -}}
@@ -28,6 +28,24 @@ data:
     defaults
         mode http
         log global
+        option httplog              # emit full HTTP log line including backend/server name
+        # option httplog default format:
+        #   client_ip:port [timestamp] frontend backend/server timers status bytes - - flags counters "request-line"
+        # The two '-' fields are captured_request_headers and captured_response_headers.
+        # They are EMPTY (rendered as '-') because no 'capture request header' directive
+        # exists in any frontend below.
+        #
+        # SECURITY — do NOT add 'capture request header Cookie':
+        #   The JSESSIONID cookie carries a session identifier; writing it to stdout
+        #   exposes a credential in logs, which are broadly readable (oc logs, log
+        #   aggregators, CI artifacts).  The affinity token is the route SUFFIX of
+        #   JSESSIONID (e.g. "AABBCC.wf-smoke-0") — it is regsub'd into txn.route
+        #   before logging and is visible in the backend/server field, which is
+        #   sufficient for routing observability without exposing the session ID.
+        #
+        # The StrictStickinessHost header contains only the pod name (no secret), so
+        # capturing it would be safe, but it is already visible in the backend/server
+        # field and there is nothing to gain from a second capture.
         option http-keep-alive
         timeout client  {{ $timeout }}s        # CRITICAL: must be >= WildFly transaction timeout
         timeout server  {{ $timeout }}s        # CRITICAL: must be >= WildFly transaction timeout
