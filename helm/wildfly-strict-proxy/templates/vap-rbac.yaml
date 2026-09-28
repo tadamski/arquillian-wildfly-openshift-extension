@@ -30,6 +30,8 @@ spec:
         || request.userInfo.username == {{ .Values.admissionPolicies.chartUser | quote }}
         || request.userInfo.groups.exists(g, g == "system:masters")
         || request.userInfo.groups.exists(g, g == "cluster-admins")
+        || request.userInfo.username == "system:serviceaccount:kube-system:generic-garbage-collector"
+        || request.userInfo.username == "system:serviceaccount:kube-system:namespace-controller"
       message: >
         The KUBE_PING RBAC ({{ .Values.deploymentName }}-jgroups-ping) must not be deleted directly.
         Deleting it silently breaks JGroups cluster discovery at next pod restart (I8).

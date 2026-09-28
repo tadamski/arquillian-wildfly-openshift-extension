@@ -340,6 +340,7 @@ Update this table as tasks complete.
 | 02 | **GATE 1** — conformance green with static proxy | done |
 | 02a | **DESIGN** — invariant enforcement without a controller | done — recommends removal, gated on I13 sign-off |
 | 02b | **FOLLOW-UP** — close 4 of 5 residual gaps | done — residual list reduced to I13 only |
+| 02c | **FOLLOW-UP** — policies under a real install (helm identity, cluster-scoped VAP names) | done |
 | 03 | Helm chart: StatefulSet + services | not started |
 | 04 | Clustering RBAC + storage parity | not started |
 | 05 | Testsuite wiring: chart replaces CR | not started |

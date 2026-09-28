@@ -24,7 +24,7 @@ spec:
         kubernetes.io/metadata.name: {{ include "wildfly-strict-proxy.namespace" . | quote }}
   variables:
     - name: proxyService
-      expression: {{ include "wildfly-strict-proxy.fullname" . | quote }}
+      expression: {{ printf "'%s'" (include "wildfly-strict-proxy.fullname" .) | quote }}
   validations:
     - expression: >
         !(has(object.metadata.labels) && object.metadata.labels.exists(k, k == "wildfly.org/deployment" && object.metadata.labels[k] == {{ .Values.deploymentName | quote }}))
