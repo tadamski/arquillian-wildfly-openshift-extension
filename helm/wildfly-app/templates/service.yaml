@@ -1,0 +1,63 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "wildfly-app.fullname" . }}
+  namespace: {{ include "wildfly-app.namespace" . }}
+  labels:
+    {{- include "wildfly-app.labels" . | nindent 4 }}
+spec:
+  # ClusterIP Service for non-affinity traffic (smoke tests, tooling).
+  # Name: <release-name>  (no suffix).
+  # The proxy Service that enforces strict routing is named <release-name>-proxy
+  # (rendered by the wildfly-strict-proxy sub-chart).  Tests that hardcode
+  # PROVIDER_URL=http://<name>-proxy.<ns>:8080 are unaffected by this Service.
+  type: ClusterIP
+  selector:
+    {{- include "wildfly-app.selectorLabels" . | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ .Values.service.port }}
+      targetPort: http
+      protocol: TCP
+    - name: admin
+      port: {{ .Values.service.adminPort }}
+      targetPort: admin
+      protocol: TCP
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "wildfly-app.fullname" . }}-ping
+  namespace: {{ include "wildfly-app.namespace" . }}
+  labels:
+    {{- include "wildfly-app.labels" . | nindent 4 }}
+  annotations:
+    description: "JGroups ping port for clustering."
+    service.alpha.kubernetes.io/tolerate-unready-endpoints: "true"
+spec:
+  # clusterIP: None — headless Service for JGroups DNS_PING peer discovery.
+  clusterIP: None
+
+  # publishNotReadyAddresses is deliberately TRUE here.
+  #
+  # WHY true:  JGroups peer discovery must see a pod's address before the pod
+  # is fully ready, so the cluster can form during rolling restarts.  If this
+  # were false, a restarting pod would be invisible to its peers until its
+  # readinessProbe passed, delaying (or breaking) cluster reformation.
+  #
+  # CONTRAST with <release>-headless (in service-headless.yaml): that Service
+  # is also headless and deliberately DOES NOT set publishNotReadyAddresses,
+  # because it carries application HTTP traffic and must not publish pods
+  # before their readinessProbe passes.
+  #
+  # DO NOT harmonise these two Services.  The difference is intentional and
+  # correctness-critical.  See queue/README.md §2 and §4.
+  publishNotReadyAddresses: true
+  selector:
+    {{- include "wildfly-app.selectorLabels" . | nindent 4 }}
+  ports:
+    - name: ping
+      port: {{ .Values.service.pingPort }}
+      targetPort: ping
+      protocol: TCP

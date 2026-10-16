@@ -1,0 +1,95 @@
+---
+# wildfly-sts.yaml — real WildFly StatefulSet for HAProxy B-question tests
+# Tests B1-B5: readiness-gated DNS, publishNotReadyAddresses footgun,
+# rolling restart, fall-1 flapping, HTTP vs TCP check.
+#
+# Key: -Djboss.node.name=$(POD_NAME) so node.name == pod name (myapp-0, myapp-1...)
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: wildfly-sa
+  namespace: haproxy-test
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: wildfly-anyuid
+  namespace: haproxy-test
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: system:openshift:scc:anyuid
+subjects:
+  - kind: ServiceAccount
+    name: wildfly-sa
+    namespace: haproxy-test
+---
+# Headless Service — publishNotReadyAddresses defaults to false.
+# DNS A record for myapp-N.wildfly-headless only appears when pod is READY.
+# B1 test: confirm pod DNS disappears when pod is not ready.
+apiVersion: v1
+kind: Service
+metadata:
+  name: wildfly-headless
+  namespace: haproxy-test
+spec:
+  clusterIP: None
+  selector:
+    app: wildfly
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 8080
+  # publishNotReadyAddresses: false  ← DEFAULT — this is the safe setting.
+  # Setting true would publish DNS while WildFly is still booting: footgun (B2).
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: wildfly
+  namespace: haproxy-test
+spec:
+  serviceName: wildfly-headless
+  replicas: 2
+  selector:
+    matchLabels:
+      app: wildfly
+  template:
+    metadata:
+      labels:
+        app: wildfly
+    spec:
+      serviceAccountName: wildfly-sa
+      containers:
+        - name: wildfly
+          image: image-registry.openshift-image-registry.svc:5000/wildfly-testsuite/wildfly-haproxy-test:latest
+          env:
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            # Pin jboss.node.name to the pod name — this is the affinity token WildFly embeds
+            # in JSESSIONID route suffix and StrictStickinessHost header.
+            - name: JAVA_OPTS_APPEND
+              value: "-Djboss.node.name=$(POD_NAME)"
+          ports:
+            - containerPort: 8080
+              name: http
+            - containerPort: 9990
+              name: management
+          # Readiness probe: WildFly management /health/ready
+          # Pod becomes Ready (and DNS publishes) only when WildFly is fully booted.
+          readinessProbe:
+            httpGet:
+              path: /health/ready
+              port: 9990
+            initialDelaySeconds: 10
+            periodSeconds: 5
+            failureThreshold: 6
+          livenessProbe:
+            httpGet:
+              path: /health/live
+              port: 9990
+            initialDelaySeconds: 30
+            periodSeconds: 10

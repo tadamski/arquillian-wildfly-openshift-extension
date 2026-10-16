@@ -1,0 +1,117 @@
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: haproxy-config
+  namespace: haproxy-test
+data:
+  haproxy.cfg: |
+    global
+        log stdout format raw local0 info
+        maxconn 4096
+
+    defaults
+        mode http
+        log global
+        option http-keep-alive
+        timeout client  300s
+        timeout server  300s
+        timeout connect 10s
+        retries 0
+
+    resolvers kube
+        nameserver dns1 10.217.4.10:53
+        resolve_retries 3
+        timeout resolve 1s
+        timeout retry   1s
+        hold valid    5s
+        hold nx       5s
+        hold obsolete 0s
+        hold timeout  0s
+        hold refused  0s
+        accepted_payload_size 8192
+
+    listen stats
+        bind :9090
+        stats enable
+        stats uri /stats
+        stats refresh 5s
+
+    frontend fe_wildfly
+        bind :8080
+        http-request set-var(txn.route) req.hdr(StrictStickinessHost) if { req.hdr(StrictStickinessHost) -m found }
+        http-request set-var(txn.route) req.cook(JSESSIONID),regsub(^[^.]*\.,) if !{ var(txn.route) -m found } { req.cook(JSESSIONID) -m sub . }
+        default_backend be_wildfly
+
+    backend be_wildfly
+        balance roundrobin
+        acl has_route   var(txn.route) -m found
+        acl known_route var(txn.route) -m str myapp-0 myapp-1 myapp-2 myapp-3
+        http-request deny deny_status 503 if has_route !known_route
+        http-request deny deny_status 503 if { var(txn.route) -m str myapp-0 } !{ srv_is_up(be_wildfly/myapp-0) }
+        http-request deny deny_status 503 if { var(txn.route) -m str myapp-1 } !{ srv_is_up(be_wildfly/myapp-1) }
+        http-request deny deny_status 503 if { var(txn.route) -m str myapp-2 } !{ srv_is_up(be_wildfly/myapp-2) }
+        http-request deny deny_status 503 if { var(txn.route) -m str myapp-3 } !{ srv_is_up(be_wildfly/myapp-3) }
+        use-server myapp-0 if { var(txn.route) -m str myapp-0 }
+        use-server myapp-1 if { var(txn.route) -m str myapp-1 }
+        use-server myapp-2 if { var(txn.route) -m str myapp-2 }
+        use-server myapp-3 if { var(txn.route) -m str myapp-3 }
+        server myapp-0 myapp-0.myapp-headless.haproxy-test.svc.cluster.local:8080 resolvers kube check init-addr none
+        server myapp-1 myapp-1.myapp-headless.haproxy-test.svc.cluster.local:8080 resolvers kube check init-addr none
+        server myapp-2 myapp-2.myapp-headless.haproxy-test.svc.cluster.local:8080 resolvers kube check init-addr none
+        server myapp-3 myapp-3.myapp-headless.haproxy-test.svc.cluster.local:8080 resolvers kube check init-addr none
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: haproxy
+  namespace: haproxy-test
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: haproxy
+  template:
+    metadata:
+      labels:
+        app: haproxy
+    spec:
+      securityContext:
+        runAsUser: 1000710000
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: haproxy
+          image: haproxy:2.9
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          ports:
+            - containerPort: 8080
+            - containerPort: 9090
+          volumeMounts:
+            - name: config
+              mountPath: /usr/local/etc/haproxy/haproxy.cfg
+              subPath: haproxy.cfg
+      volumes:
+        - name: config
+          configMap:
+            name: haproxy-config
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: haproxy
+  namespace: haproxy-test
+spec:
+  selector:
+    app: haproxy
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 8080
+    - name: stats
+      port: 9090
+      targetPort: 9090

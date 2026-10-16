@@ -1,0 +1,25 @@
+{{- /*
+workload.yaml — delegates to the StatefulSet base template based on deploy.kind.
+
+Upstream PR shape: charts/wildfly/templates/workload.yaml passes either
+"wildfly.statefulset.overrides" or "wildfly.deployment.overrides" as the
+override argument to wildfly-common.util.merge.  Here we use the same pattern
+with wildfly-app.util.merge (defined in _helpers.tpl).
+
+When deploy.kind = StatefulSet (default):
+  wildfly-app.statefulset.tpl (in _statefulset.tpl) is the base — it sets
+  serviceName, volumeClaimTemplates, updateStrategy, and the POD_NAME /
+  jboss.node.name invariants.
+
+When deploy.kind = Deployment:
+  Not yet implemented in this local copy (fail fast with a clear message).
+
+wildfly-app.workload.overrides is the per-chart customisation hook — empty here
+because everything is expressed through values.yaml.  In the upstream PR the
+equivalent is wildfly.statefulset / wildfly.deployment in the wildfly chart.
+*/ -}}
+{{- if eq .Values.deploy.kind "StatefulSet" -}}
+{{- include "wildfly-app.util.merge" (list . "wildfly-app.workload.overrides" "wildfly-app.statefulset.tpl") -}}
+{{- else -}}
+{{- fail "deploy.kind must be StatefulSet (Deployment support not yet implemented in this local copy)" -}}
+{{- end -}}

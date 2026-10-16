@@ -142,21 +142,23 @@ The list has been reduced to **one structural entry**. All others are covered.
 
 ## 4. Recommendation
 
-**Remove the operator**, with a single prerequisite: the I13 sign-off described in §5.
+**Remove the operator.** One residual remains (I13, §5); it is carried as a documented limitation
+scoped by object-store type rather than as a prerequisite, and the two workstreams run in parallel.
+See README §5b.
 
 The maintenance burden of the operator (image lifecycle, CRD versioning, OLM dependencies, cloud-portability gap) exceeds the protection value of the one remaining gap. Six of the seven original residuals are now blocked at admission. The seventh (I13) has a severity that depends on the deployment's object-store choice.
 
 ---
 
-## 5. I13 sign-off request (scoped)
+## 5. I13 — scope and questions for the transaction team
 
-**Do not ask the transaction team to accept the scale-down gap unconditionally.** Its severity is determined by the object-store configuration:
+The severity of the scale-down gap depends on the object-store configuration, so the question to the transaction team should be scoped accordingly rather than asked in the general case:
 
 - **Shared JDBC store with `xaRecoveryNodes=*`**: When a pod is terminated during a PREPARED XA branch, a surviving pod will recover that branch on the next recovery scan. The operator's hold-before-scale-down logic was never load-bearing in this configuration — it deferred scale-down until Narayana confirmed *this pod's own* log was clean, but with a shared store any survivor can take over. **The gap is acceptable here.**
 
-- **Per-pod file/PVC store**: A PREPARED branch is stranded on the terminated pod's store. It will not be recovered until that ordinal is re-scheduled and reconnects to its PVC. If the PVC is deleted (e.g. `helm uninstall`, manual PVC cleanup) the branch is permanently lost. **This case requires the replacement logic to land before Phase B is permitted to remove the operator for per-pod-store deployments.**
+- **Per-pod file/PVC store**: A PREPARED branch is stranded on the terminated pod's store. It will not be recovered until that ordinal is re-scheduled and reconnects to its PVC. If the PVC is deleted (e.g. `helm uninstall`, manual PVC cleanup) the branch is permanently lost. **For per-pod-store deployments this is shipped as a documented limitation with operational guidance (quiesce before scale-down; never set `persistentVolumeClaimRetentionPolicy.whenScaled: Delete`), and is closed when the replacement logic lands.**
 
-**Questions to put to the transaction team before Phase B starts:**
+**Questions for the transaction team (status check and planning, not a blocker):**
 
 1. Is the shared JDBC store mandatory for Phase B deployments, or is per-pod file/PVC store a supported configuration?  
 2. The transaction team's recovery-aware scale-down implementation — does it cover the same two object-store cases?  

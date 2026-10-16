@@ -1,0 +1,167 @@
+# Default values for wildfly-app.
+#
+# Field layout follows the wildfly-common chart conventions so that contributing
+# StatefulSet support upstream is a structural diff, not a rename.
+# See queue/03-helm-chart-statefulset-and-services.md for the CR-parity table.
+
+# ---------------------------------------------------------------------------
+# Image
+# ---------------------------------------------------------------------------
+image:
+  # Full repository path and name (required — no default makes sense here).
+  # Example: quay.io/wildfly-quickstarts/wildfly-operator-quickstart
+  repository: ""
+  tag: latest
+  pullPolicy: IfNotPresent
+
+# ---------------------------------------------------------------------------
+# Deploy block — matches wildfly-common conventions.
+# All fields that differ between a StatefulSet and a Deployment live here.
+# ---------------------------------------------------------------------------
+deploy:
+  # Workload kind. StatefulSet is the only supported value in this local copy.
+  # The upstream PR adds Deployment support behind the same toggle.
+  kind: StatefulSet
+
+  # CR parity: spec.replicas
+  replicas: 1
+
+  # StatefulSet-specific: pod management policy.
+  podManagementPolicy: OrderedReady
+
+  # StatefulSet-specific: update strategy.
+  # NOTE: StatefulSets use updateStrategy, not strategy.  The Deployment base
+  # template sets spec.strategy: Recreate — that field is absent here because
+  # the _statefulset.tpl base never emits it, so there is no bleed-through
+  # from a Deployment base template through merge.
+  updateStrategy:
+    type: RollingUpdate
+
+  # CR parity: spec.env
+  env: []
+  # - name: MY_VAR
+  #   value: "my-value"
+
+  envFrom: []
+
+  # JVM options appended after -Djboss.node.name=$(POD_NAME).
+  # Do NOT add -Djboss.node.name= here; the chart injects it unconditionally.
+  javaOptsAppend: ""
+
+  # CR parity: spec.deactivateTransactionRecovery
+  # When true, sets RECOVER=false, telling WildFly not to run periodic recovery.
+  deactivateTransactionRecovery: false
+
+  # ---------------------------------------------------------------------------
+  # Storage — CR parity: spec.storage.volumeClaimTemplate
+  # Set storage.enabled: false to use EmptyDir (CI / quick smoke tests).
+  # ---------------------------------------------------------------------------
+  storage:
+    enabled: true
+    # PVC claim name — StatefulSet creates "<claimName>-<release>-<N>" per pod.
+    claimName: data
+    accessModes:
+      - ReadWriteOnce
+    resources:
+      requests:
+        storage: 3Gi
+    # storageClassName: ""  # omit to use the cluster default
+
+  # ---------------------------------------------------------------------------
+  # Probes — CR parity: spec.livenessProbe / readinessProbe / startupProbe
+  # Defaults match what the operator creates.
+  # ---------------------------------------------------------------------------
+  livenessProbe:
+    httpGet:
+      path: /health/live
+      port: admin
+    initialDelaySeconds: 0
+    timeoutSeconds: 1
+    periodSeconds: 10
+    failureThreshold: 3
+
+  readinessProbe:
+    httpGet:
+      path: /health/ready
+      port: admin
+    initialDelaySeconds: 10
+    timeoutSeconds: 1
+    periodSeconds: 10
+    failureThreshold: 3
+
+  startupProbe:
+    httpGet:
+      path: /health/started
+      port: admin
+    initialDelaySeconds: 10
+    timeoutSeconds: 1
+    failureThreshold: 11
+    periodSeconds: 10
+
+  # Resource requests/limits (optional).
+  resources: {}
+
+  # Security context (optional).
+  securityContext: {}
+
+  # Service account name (optional).
+  serviceAccountName: ""
+
+  # Image pull secrets (optional).
+  imagePullSecrets: []
+
+  # Extra annotations for StatefulSet pods.
+  podAnnotations: {}
+
+# ---------------------------------------------------------------------------
+# Services
+# ---------------------------------------------------------------------------
+service:
+  # HTTP application port (ClusterIP and headless).
+  port: 8080
+  # Admin/management port — used by probes and HAProxy health checks.
+  adminPort: 9990
+  # JGroups clustering ping port (ping Service only).
+  pingPort: 8888
+
+# ---------------------------------------------------------------------------
+# Headless Service name override.
+# Default: "<release-name>-headless".
+# The wildfly-strict-proxy sub-chart derives its headlessService value from
+# the release name automatically; override only if you must use a custom name,
+# and set wildfly-strict-proxy.headlessService to the same value.
+# ---------------------------------------------------------------------------
+headlessService:
+  nameOverride: ""
+
+# ---------------------------------------------------------------------------
+# Proxy sub-chart (wildfly-strict-proxy)
+# proxy.enabled: true → one helm install brings up app + proxy together.
+# ---------------------------------------------------------------------------
+proxy:
+  enabled: true
+
+# Values forwarded to the wildfly-strict-proxy sub-chart.
+# deploymentName and headlessService are derived automatically from Release.Name;
+# override only if you need a non-default value.
+wildfly-strict-proxy:
+  deploymentName: ""
+  maxReplicas: 10
+  clusterDomain: cluster.local
+  backendPort: 8080
+  healthPort: 9990
+  idleTimeoutSeconds: 300
+  image: haproxy:2.9
+  admissionPolicies:
+    enabled: false
+
+# ---------------------------------------------------------------------------
+# Cluster DNS domain (must match cluster config; almost always cluster.local)
+# ---------------------------------------------------------------------------
+clusterDomain: cluster.local
+
+# ---------------------------------------------------------------------------
+# Name overrides (standard Helm conventions)
+# ---------------------------------------------------------------------------
+nameOverride: ""
+fullnameOverride: ""

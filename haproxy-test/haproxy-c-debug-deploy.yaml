@@ -1,0 +1,43 @@
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: haproxy-c-debug
+  namespace: haproxy-test
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: haproxy-c-debug
+  template:
+    metadata:
+      labels:
+        app: haproxy-c-debug
+    spec:
+      serviceAccountName: haproxy-sa
+      containers:
+        - name: haproxy
+          image: haproxy:2.9
+          ports:
+            - containerPort: 8080
+          volumeMounts:
+            - name: config
+              mountPath: /usr/local/etc/haproxy/haproxy.cfg
+              subPath: haproxy.cfg
+      volumes:
+        - name: config
+          configMap:
+            name: haproxy-c-debug
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: haproxy-c-debug
+  namespace: haproxy-test
+spec:
+  selector:
+    app: haproxy-c-debug
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 8080

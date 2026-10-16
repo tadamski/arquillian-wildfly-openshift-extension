@@ -1,0 +1,124 @@
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: haproxy-wildfly
+  namespace: haproxy-test
+data:
+  haproxy.cfg: |
+    global
+        log stdout format raw local0 info
+        maxconn 4096
+
+    defaults
+        mode http
+        log global
+        option httplog
+        timeout client  300s
+        timeout server  300s
+        timeout connect 10s
+        retries 0
+
+    resolvers kube
+        nameserver dns1 10.217.4.10:53
+        resolve_retries 3
+        timeout resolve 1s
+        timeout retry   1s
+        hold valid    5s
+        hold nx       5s
+        hold obsolete 0s
+        hold timeout  0s
+        hold refused  0s
+        accepted_payload_size 8192
+
+    listen stats
+        bind :9090
+        stats enable
+        stats uri /stats
+        stats refresh 3s
+
+    frontend fe_wildfly
+        bind :8080
+        http-request set-var(txn.route) req.hdr(StrictStickinessHost) if { req.hdr(StrictStickinessHost) -m found }
+        http-request set-var(txn.route) req.cook(JSESSIONID),regsub(^[^.]*\.,) if !{ var(txn.route) -m found } { req.cook(JSESSIONID) -m sub . }
+        acl has_route   var(txn.route) -m found
+        acl known_route var(txn.route) -m str wildfly-0 wildfly-1
+        http-request deny deny_status 503 if has_route !known_route
+        use_backend be_wildfly-0 if { var(txn.route) -m str wildfly-0 }
+        use_backend be_wildfly-1 if { var(txn.route) -m str wildfly-1 }
+        default_backend be_all
+
+    # Per-backend identity check against WildFly management /health/ready on port 9990.
+    # Returns {"status":"UP",...} — we check the node name appears nowhere in that.
+    # Instead we use /health/live which also returns UP, and use the WildFly node name
+    # from the management API. Since management needs auth, we use port 8080 HTTP check
+    # against a synthetic endpoint. WildFly has no built-in node-name echo on 8080.
+    # B5 finding: TCP check is the only no-code option on 8080; HTTP identity check
+    # requires deploying an endpoint or using the management interface.
+    # For this test we use TCP check to confirm correct behaviour, then test HTTP check
+    # against /health/ready (port 9990, no auth for health endpoint).
+    backend be_wildfly-0
+        balance roundrobin
+        option httpchk GET /health/ready HTTP/1.0
+        http-check expect string "UP"
+        server wildfly-0 wildfly-0.wildfly-headless.haproxy-test.svc.cluster.local:9990 resolvers kube check inter 2s fall 1 rise 2 init-addr none
+
+    backend be_wildfly-1
+        balance roundrobin
+        option httpchk GET /health/ready HTTP/1.0
+        http-check expect string "UP"
+        server wildfly-1 wildfly-1.wildfly-headless.haproxy-test.svc.cluster.local:9990 resolvers kube check inter 2s fall 1 rise 2 init-addr none
+
+    backend be_all
+        balance roundrobin
+        option httpchk GET /health/ready HTTP/1.0
+        http-check expect string "UP"
+        server wildfly-0 wildfly-0.wildfly-headless.haproxy-test.svc.cluster.local:9990 resolvers kube check inter 2s fall 1 rise 2 init-addr none
+        server wildfly-1 wildfly-1.wildfly-headless.haproxy-test.svc.cluster.local:9990 resolvers kube check inter 2s fall 1 rise 2 init-addr none
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: haproxy-wildfly
+  namespace: haproxy-test
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: haproxy-wildfly
+  template:
+    metadata:
+      labels:
+        app: haproxy-wildfly
+    spec:
+      serviceAccountName: haproxy-sa
+      containers:
+        - name: haproxy
+          image: haproxy:2.9
+          ports:
+            - containerPort: 8080
+            - containerPort: 9090
+          volumeMounts:
+            - name: config
+              mountPath: /usr/local/etc/haproxy/haproxy.cfg
+              subPath: haproxy.cfg
+      volumes:
+        - name: config
+          configMap:
+            name: haproxy-wildfly
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: haproxy-wildfly
+  namespace: haproxy-test
+spec:
+  selector:
+    app: haproxy-wildfly
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 8080
+    - name: stats
+      port: 9090
+      targetPort: 9090

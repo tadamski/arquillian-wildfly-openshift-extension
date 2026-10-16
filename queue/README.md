@@ -213,11 +213,37 @@ no error, no event, no failed probe:
 "Cheaper to maintain" is true for us and partly just relocates the cost onto customers who have less
 context than we do. That trade may still be the right one, but it has to be made deliberately.
 
-The candidate mechanism is **`ValidatingAdmissionPolicy`** — CEL rules, GA in Kubernetes 1.30,
-shipped as plain YAML in the same chart. No webhook server, no controller, no image to maintain, and
-it is core Kubernetes so it works on AKS/EKS/GKE as well as OpenShift. It can reject `replicas > MAX`
-at admission, reject edits to the proxy ConfigMap, and reject an Ingress whose backend is not the
-proxy Service. Whether it covers *enough* is what task `02a` decides.
+The mechanism is **`ValidatingAdmissionPolicy`** — CEL rules, GA in Kubernetes 1.30, plain YAML.
+No webhook server, no controller, no image to maintain, and it is core Kubernetes so it works on
+AKS/EKS/GKE as well as OpenShift. It rejects `replicas > MAX` (including via the scale subresource),
+edits to the proxy ConfigMap, env drift on the StatefulSet, an Ingress or Route whose backend is not
+the proxy Service, and deletion of the KUBE_PING RBAC. Tasks `02a`/`02b` decided it covers enough:
+one residual (I13, recovery-aware scale-down, owned by the transaction team).
+
+**It is not, however, "the same chart".** `ValidatingAdmissionPolicy` and its binding are
+**cluster-scoped**, so installing them needs a cluster-scoped grant that a namespaced Role cannot
+give (task `02c`). Enforcement is therefore a **day-0, cluster-admin install**, separate from the
+per-application chart — the same posture the operator itself had. Not a regression, but do not
+describe it to customers as "one chart, enforcement included".
+
+## 5b. I13 is a documented limitation, not a gate
+
+The one residual from `02a`/`02b` is **I13 — recovery-aware scale-down**: the operator could defer a
+scale-down until in-flight branches finished; a chart cannot. The transaction team owns the
+replacement, and their work will improve the per-pod-store case described below.
+
+The two workstreams are **independent**, so they can proceed in parallel:
+
+- **Gate 2 (`06`) is the gate for Phase B.** If conformance is green without the operator, Phase B
+  proceeds. I13 is not part of the gate criteria.
+- With the **shared JDBC store + `xaRecoveryNodes=*`** — the configuration we mandate and support —
+  a survivor recovers the branch, so the operator's deferral was not load-bearing here. No gap.
+- With a **per-pod file/PVC store**, a branch stays pending until that ordinal returns. Ship this as
+  a documented limitation with the operational guidance: quiesce before scale-down, and never set
+  `persistentVolumeClaimRetentionPolicy.whenScaled: Delete`.
+- The four scoped questions drafted in `02b` go to the transaction team as a **status check and a
+  request for timeline**, so we can plan around their landing date. Nothing in Phase B needs to
+  change when it arrives — it removes the per-pod-store limitation above.
 
 ## 6. The gates
 
@@ -338,10 +364,10 @@ Update this table as tasks complete.
 | 00 | Helm chart for the static strict-routing proxy | done |
 | 01 | Wire the testsuite to the Helm proxy | done |
 | 02 | **GATE 1** — conformance green with static proxy | done |
-| 02a | **DESIGN** — invariant enforcement without a controller | done — recommends removal, gated on I13 sign-off |
+| 02a | **DESIGN** — invariant enforcement without a controller | done — recommends removal; I13 carried as a documented limitation (§5b) |
 | 02b | **FOLLOW-UP** — close 4 of 5 residual gaps | done — residual list reduced to I13 only |
 | 02c | **FOLLOW-UP** — policies under a real install (helm identity, cluster-scoped VAP names) | done |
-| 03 | Helm chart: StatefulSet + services | not started |
+| 03 | Helm chart: StatefulSet + services | done |
 | 04 | Clustering RBAC + storage parity | not started |
 | 05 | Testsuite wiring: chart replaces CR | not started |
 | 06 | **GATE 2** — conformance green with no operator | not started |

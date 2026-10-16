@@ -1,0 +1,6 @@
+dependencies:
+- name: wildfly-strict-proxy
+  repository: file://../wildfly-strict-proxy
+  version: 0.1.0
+digest: sha256:f2c38f03047e284a552c07e1b1bd6ce88a952817797b9df19c2cb3bed12c1a67
+generated: "2026-09-28T13:55:37.321674455+02:00"

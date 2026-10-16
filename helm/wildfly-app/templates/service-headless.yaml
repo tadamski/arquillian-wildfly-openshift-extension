@@ -1,0 +1,43 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "wildfly-app.headlessServiceName" . }}
+  namespace: {{ include "wildfly-app.namespace" . }}
+  labels:
+    {{- include "wildfly-app.labels" . | nindent 4 }}
+spec:
+  # clusterIP: None — headless Service.
+  # StatefulSet DNS relies on this: each pod gets a stable A record at
+  #   <release>-<N>.<release>-headless.<ns>.svc.<domain>
+  # The static HAProxy config resolves pods by that FQDN.  Without this
+  # Service the per-pod DNS entries do not exist and the entire
+  # strict-routing scheme collapses.
+  clusterIP: None
+
+  # publishNotReadyAddresses is deliberately ABSENT here (defaults to false).
+  #
+  # WHY absent:  this Service carries application HTTP traffic.  Publishing
+  # a pod's A record before its readinessProbe passes would allow HAProxy to
+  # route a transaction to a WildFly instance that has not finished starting,
+  # silently delivering it to an unready server.  The readinessProbe is the
+  # designed gate; publishNotReadyAddresses would bypass it.
+  #
+  # CONTRAST with <release>-ping (in service.yaml): that Service is also
+  # headless and DOES set publishNotReadyAddresses: true — but only because
+  # JGroups peer discovery must see pods before they are ready so the cluster
+  # can form during rolling restarts.  Port 8888 carries JGroups traffic only,
+  # never application requests.
+  #
+  # DO NOT harmonise these two Services.  The difference is intentional and
+  # correctness-critical.  See queue/README.md §2 and §4.
+  selector:
+    {{- include "wildfly-app.selectorLabels" . | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ .Values.service.port }}
+      targetPort: http
+      protocol: TCP
+    - name: admin
+      port: {{ .Values.service.adminPort }}
+      targetPort: admin
+      protocol: TCP

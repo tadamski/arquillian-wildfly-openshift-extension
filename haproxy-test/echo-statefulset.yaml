@@ -1,0 +1,57 @@
+---
+# Headless service: gives each pod stable DNS
+# myapp-0.myapp-headless.haproxy-test.svc.cluster.local
+apiVersion: v1
+kind: Service
+metadata:
+  name: myapp-headless
+  namespace: haproxy-test
+spec:
+  clusterIP: None
+  selector:
+    app: myapp
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 8080
+---
+# Echo StatefulSet: returns JSON with HOSTNAME env = pod name
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: myapp
+  namespace: haproxy-test
+spec:
+  serviceName: myapp-headless
+  replicas: 2
+  selector:
+    matchLabels:
+      app: myapp
+  template:
+    metadata:
+      labels:
+        app: myapp
+    spec:
+      securityContext:
+        runAsUser: 1000710000
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: echo
+          image: ealen/echo-server:latest
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          ports:
+            - containerPort: 8080
+          env:
+            - name: PORT
+              value: "8080"
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 8080
+            initialDelaySeconds: 3
+            periodSeconds: 2

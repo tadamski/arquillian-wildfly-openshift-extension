@@ -1,0 +1,25 @@
+apiVersion: v2
+name: wildfly-app
+description: >
+  Helm chart for a WildFly application deployed as a StatefulSet with a headless
+  per-pod-DNS Service and a ClusterIP Service.  Bundles the wildfly-strict-proxy
+  chart so one `helm install` stands up the full stack.
+
+  This chart is a local forward-port of what will become a contribution to the
+  upstream wildfly/wildfly-charts repository (adding StatefulSet + headless-Service
+  support alongside the existing Deployment path).  When the upstream PR is merged
+  and wildfly-charts ≥ 2.5.0 is released, delete this chart and point at it instead.
+type: application
+version: 0.1.0
+appVersion: "1.0"
+kubeVersion: ">= 1.19.0-0"
+home: https://wildfly.org
+maintainers:
+  - email: wildfly-dev@lists.jboss.org
+    name: WildFly
+    url: https://wildfly.org
+dependencies:
+  - name: wildfly-strict-proxy
+    version: "0.1.0"
+    repository: "file://../wildfly-strict-proxy"
+    condition: proxy.enabled

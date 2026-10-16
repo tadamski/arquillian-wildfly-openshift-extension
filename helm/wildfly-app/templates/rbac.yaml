@@ -1,0 +1,38 @@
+{{- if gt (int .Values.deploy.replicas) 1 -}}
+{{- $saName := default "default" .Values.deploy.serviceAccountName -}}
+{{- $roleName := printf "%s-jgroups-ping" (include "wildfly-app.fullname" .) -}}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $roleName }}
+  namespace: {{ include "wildfly-app.namespace" . }}
+  labels:
+    {{- include "wildfly-app.labels" . | nindent 4 }}
+rules:
+  - apiGroups:
+      - ""
+    resources:
+      - pods
+      - endpoints
+    verbs:
+      - get
+      - list
+      - watch
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $roleName }}
+  namespace: {{ include "wildfly-app.namespace" . }}
+  labels:
+    {{- include "wildfly-app.labels" . | nindent 4 }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $saName }}
+    namespace: {{ include "wildfly-app.namespace" . }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $roleName }}
+{{- end -}}

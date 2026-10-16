@@ -1,0 +1,119 @@
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: haproxy-c-nolimit
+  namespace: haproxy-test
+data:
+  haproxy.cfg: |
+    global
+        log stdout format raw local0 info
+        maxconn 4096
+
+    defaults
+        mode http
+        log global
+        timeout client  30s
+        timeout server  30s
+        timeout connect 5s
+        retries 0
+
+    resolvers kube
+        nameserver dns1 10.217.4.10:53
+        resolve_retries 3
+        timeout resolve 1s
+        timeout retry   1s
+        hold valid 5s
+        hold nx 5s
+        hold obsolete 0s
+        hold timeout 0s
+        hold refused 0s
+        accepted_payload_size 8192
+
+    listen stats
+        bind :9090
+        stats enable
+        stats uri /stats
+        stats refresh 3s
+
+    frontend fe_wildfly
+        bind :8080
+        http-request set-var(txn.route) req.hdr(StrictStickinessHost) if { req.hdr(StrictStickinessHost) -m found }
+        http-request set-var(txn.route) req.cook(JSESSIONID),regsub(^[^.]*\.,) if !{ var(txn.route) -m found } { req.cook(JSESSIONID) -m sub . }
+
+        # C3: Strict token validation before building a DNS name from client-supplied input.
+        # Only accept myapp-<digits>. Rejects path traversal, DNS injection, etc.
+        acl token_valid var(txn.route) -m reg ^myapp-[0-9]+$
+        acl has_route   var(txn.route) -m found
+
+        # Unknown or invalid token: deny 503
+        http-request deny deny_status 503 if has_route !token_valid
+
+        # Build FQDN from the validated token.
+        # concat(suffix) appends a fixed string — the suffix must be a literal, not a var.
+        http-request set-var(txn.fqdn) var(txn.route),concat(.myapp-headless.haproxy-test.svc.cluster.local) if token_valid
+
+        # Resolve FQDN to IP at request time using the kube resolver.
+        http-request do-resolve(txn.podip,kube,ipv4) var(txn.fqdn) if { var(txn.fqdn) -m found }
+
+        # If DNS resolution failed (pod doesn't exist / NXDOMAIN): 503
+        http-request deny deny_status 503 if token_valid !{ var(txn.podip) -m found }
+
+        # Override the connection destination with the resolved IP.
+        http-request set-dst var(txn.podip) if { var(txn.podip) -m found }
+        http-request set-dst-port int(8080) if { var(txn.podip) -m found }
+
+        default_backend be_wildfly
+
+    backend be_wildfly
+        # Dummy server: its address is overwritten by set-dst above before any connection is made.
+        # retries 0 is inherited from defaults — a failed connection fails fast, no rerouting.
+        balance roundrobin
+        server dummy 127.0.0.1:8080 check disabled
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: haproxy-c-nolimit
+  namespace: haproxy-test
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: haproxy-c-nolimit
+  template:
+    metadata:
+      labels:
+        app: haproxy-c-nolimit
+    spec:
+      serviceAccountName: haproxy-sa
+      containers:
+        - name: haproxy
+          image: haproxy:2.9
+          ports:
+            - containerPort: 8080
+            - containerPort: 9090
+          volumeMounts:
+            - name: config
+              mountPath: /usr/local/etc/haproxy/haproxy.cfg
+              subPath: haproxy.cfg
+      volumes:
+        - name: config
+          configMap:
+            name: haproxy-c-nolimit
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: haproxy-c-nolimit
+  namespace: haproxy-test
+spec:
+  selector:
+    app: haproxy-c-nolimit
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 8080
+    - name: stats
+      port: 9090
+      targetPort: 9090
