@@ -1,11 +1,16 @@
 # 06 — GATE 2: full conformance run with no operator
 
-> Read `queue/README.md` §6. Requires tasks `03`, `04`, `05`.
+> Read `queue/README.md` §6. Requires tasks `03`, `04`, `04a`, `05`.
+>
+> ⚠️ **RE-SCOPED by `04a`.** This is now a **comparison** gate: the identical suite, at the same
+> commit, run under both provisioners and set against each other. Stronger than a standalone green
+> run, and it is the payoff for keeping both paths. It licenses *confidence* in the Helm path — it
+> does **not** license deleting the operator path, which is now a separate human decision (`07`).
 
 ## Goal
 
-Prove the Helm-only stack is conformance-equivalent to the operator-provisioned one. This is the
-result that licenses deleting the operator path in task `07`.
+Prove the Helm-provisioned stack is conformance-equivalent to the operator-provisioned one, by
+running the same suite under each and comparing the results directly.
 
 ## Steps
 

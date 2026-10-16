@@ -1,10 +1,18 @@
-# 07 — Delete the operator path
+# 07 — Retire the operator provisioner (DEFERRED)
 
-> Requires gate `06` green. Do not start otherwise.
+> ⛔ **DEFERRED by `04a`. Do not start on a green gate alone.**
+>
+> This task used to trigger on gate `06` passing. It no longer does. Both provisioning paths are
+> maintained side-by-side indefinitely, and removing one is an explicit human decision taken on
+> evidence — a green gate `06` licenses *confidence* in the Helm path, not deletion of the operator
+> path. The operator topology is the one WFLY-22192 documents today and the one the review rests on.
+>
+> **Trigger:** a recorded decision from Tomasz that the operator path is no longer needed. Until
+> then this file is a plan, not a queue item.
 
 ## Goal
 
-Remove the now-dead operator wiring from this repo so there is exactly one way to stand up the
+When that decision comes: remove the operator wiring so there is exactly one way to stand up the
 testsuite. Cleanup only — no behaviour change. If anything here changes behaviour, you are deleting
 something that was still load-bearing.
 

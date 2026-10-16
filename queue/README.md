@@ -170,14 +170,19 @@ Phase A is **no-regrets**. Even if the operator is ultimately kept, making the c
 the operator simpler — it stops needing to re-render on every scale change. Only Phase B commits to
 removing the controller.
 
-### Phase B — remove the operator
+### Phase B — add a Helm provisioning path beside the operator
 | # | Task | Notes |
 |---|---|---|
-| `03` | WildFly chart: StatefulSet + headless Service + ClusterIP Service | replaces the `WildFlyServer` CR; the big one. **Starts with a decision: extend the official `wildfly-charts` upstream, don't write a new chart** |
-| `04` | Clustering (KUBE_PING RBAC) and storage/PVC parity | |
-| `05` | Testsuite wiring: chart install replaces CR creation | rewrites readiness + teardown |
-| `06` | **GATE 2** — full conformance run with no operator | |
-| `07` | Delete the operator path | `prepare_project.sh`, `operator-template.yaml`, stale `proxy-template.yaml` |
+| `03` | WildFly chart: StatefulSet + headless Service + ClusterIP Service | the big one. **Starts with a decision: extend the official `wildfly-charts` upstream, don't write a new chart** |
+| `04` | Clustering (KUBE_PING RBAC) and storage/PVC parity | **clustering must be optional** — see §5c |
+| `04a` | **ARCH** — keep both provisioning paths alive | decision task; re-scopes `05`, `06`, `07` |
+| `05` | Testsuite wiring: chart install **alongside** CR creation | implements the Helm provisioner |
+| `06` | **GATE 2** — the same suite under both provisioners, compared | |
+| `07` | Retire the operator provisioner | **DEFERRED** — needs an explicit human decision, not a green gate |
+
+**The operator is not being deleted.** The operator-provisioned topology is the validated one and
+the one WFLY-22192 documents; the Helm topology is unproven until gate `06`. Both are maintained
+side-by-side indefinitely. Phase B adds a second path, it does not remove the first — see `04a`.
 
 ### Phase C — hardening and portability
 | # | Task | Notes |
@@ -367,10 +372,11 @@ Update this table as tasks complete.
 | 02a | **DESIGN** — invariant enforcement without a controller | done — recommends removal; I13 carried as a documented limitation (§5b) |
 | 02b | **FOLLOW-UP** — close 4 of 5 residual gaps | done — residual list reduced to I13 only |
 | 02c | **FOLLOW-UP** — policies under a real install (helm identity, cluster-scoped VAP names) | done |
-| 03 | Helm chart: StatefulSet + services | done |
-| 04 | Clustering RBAC + storage parity | not started |
-| 05 | Testsuite wiring: chart replaces CR | not started |
-| 06 | **GATE 2** — conformance green with no operator | not started |
-| 07 | Delete the operator path | not started |
+| 03 | Helm chart: StatefulSet + services | done — CRC-verified, zero wrong-pod on scale 1→3→1 |
+| 04 | Clustering RBAC + storage parity (**clustering optional**) | not started |
+| 04a | **ARCH** — keep both provisioning paths alive | not started — run before `05` |
+| 05 | Testsuite wiring: chart **alongside** CR | not started |
+| 06 | **GATE 2** — same suite under both provisioners, compared | not started |
+| 07 | Retire the operator provisioner | **deferred** — needs a human decision |
 | 08 | MAX ceiling guard + docs | not started |
 | 09 | Route → Ingress | deferred (see §8) |

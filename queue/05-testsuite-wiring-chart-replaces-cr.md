@@ -1,11 +1,16 @@
-# 05 — Testsuite wiring: chart install replaces CR creation
+# 05 — Testsuite wiring: chart install alongside CR creation
 
-> Requires tasks `03` and `04`.
+> Requires tasks `03`, `04` and **`04a`**.
+>
+> ⚠️ **RE-SCOPED by `04a`.** This task previously said the chart *replaces* the CR. It does not —
+> both provisioning paths stay alive indefinitely. Read `04a` first: it decides the mechanism this
+> task plugs into, and the operator path must still work unchanged when you are done.
 
 ## Goal
 
-Switch the Arquillian container from creating `WildFlyServer` CRs to installing the Helm chart, so a
-conformance run needs no operator at all. Behaviour visible to tests must be identical.
+Give the Arquillian container a second provisioning path that installs the Helm chart instead of
+creating a `WildFlyServer` CR, so a conformance run *can* be done with no operator at all — while
+the operator path keeps working. Behaviour visible to tests must be identical under both.
 
 ## Context
 
