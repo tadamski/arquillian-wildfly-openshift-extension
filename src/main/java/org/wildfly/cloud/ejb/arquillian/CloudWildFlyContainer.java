@@ -109,12 +109,32 @@ public class CloudWildFlyContainer implements DeployableContainer<WildFlyOpenShi
     private final DockerClientConfig dockerClientConfig;
     private final Yaml yaml;
     private final Config openShiftConfig;
+    /**
+     * Active provisioning strategy.  Chosen from the {@code wildfly.provisioner} system property
+     * ({@code operator} or {@code helm}); defaults to {@code operator} until gate 06 is green.
+     * Set via {@code -Dwildfly.provisioner=helm} or {@code -Pprovisioner-helm}.
+     */
+    private final Provisioner provisioner;
 
     public CloudWildFlyContainer() throws Exception {
         this.galleonBuilder = configureGalleonBuilder();
         this.dockerClientConfig = createDockerClientConfig();
         this.yaml = createYaml();
         this.openShiftConfig = createOpenShiftConfig();
+        this.provisioner = createProvisioner();
+    }
+
+    private Provisioner createProvisioner() {
+        String name = System.getProperty("wildfly.provisioner", "operator");
+        if ("helm".equalsIgnoreCase(name)) {
+            log.info("Using HelmProvisioner (task 05 stub — will throw if invoked before implementation)");
+            return new HelmProvisioner();
+        }
+        log.info("Using OperatorProvisioner (default)");
+        return new OperatorProvisioner(
+                yamlGenerated,
+                this::generateOperatorYaml,
+                this::undeployProxy);
     }
 
     private GalleonBuilder configureGalleonBuilder() throws NoLocalRepositoryManagerException, ProvisioningException {
@@ -639,16 +659,22 @@ public class CloudWildFlyContainer implements DeployableContainer<WildFlyOpenShi
         String deploymentName = serverDescriptor.getDeploymentName();
         String serverName = serverDescriptor.getServerName();
         Path serverHashFile = Path.of("target", "." + deploymentName + ".server-hash");
-        generateOperatorYaml(serverDescriptor);
-        boolean freshDeployment = false;
+
+        String archiveName = serverDescriptor.getArchive().getName();
+        Path localArchive = Path.of("target", archiveName);
+        String cmName = deploymentName + "-archive";
+
         try (OpenShiftClient client = new KubernetesClientBuilder().withConfig(openShiftConfig).build()
                 .adapt(OpenShiftClient.class)) {
             setupPodRbac(client);
+
+            // Stale-hash check: if the server image changed, tear down before re-deploying.
             boolean stale = false;
             if (Files.exists(serverHashFile)) {
                 String lastHash = Files.readString(serverHashFile).trim();
                 if (!serverName.equals(lastHash)) {
-                    log.info("Server image changed (" + lastHash + " → " + serverName + ") — tearing down stale deployment " + deploymentName);
+                    log.info("Server image changed (" + lastHash + " → " + serverName
+                            + ") — tearing down stale deployment " + deploymentName);
                     stale = true;
                     tearDownDeployment(client, deploymentName, serverDescriptor.getReplicas());
                 }
@@ -656,10 +682,6 @@ public class CloudWildFlyContainer implements DeployableContainer<WildFlyOpenShi
 
             boolean alreadyRunning = !stale && client.pods().inNamespace(OPENSHIFT_NAMESPACE)
                     .withName(deploymentName + "-0").get() != null;
-
-            String archiveName = serverDescriptor.getArchive().getName();
-            Path localArchive = Path.of("target", archiveName);
-            String cmName = deploymentName + "-archive";
 
             // Fat image: archive is baked into the Docker image — no ConfigMap needed
             if (!serverDescriptor.isFatImage() && Files.exists(localArchive) && Files.size(localArchive) < 900_000) {
@@ -677,74 +699,15 @@ public class CloudWildFlyContainer implements DeployableContainer<WildFlyOpenShi
                 log.info("Stored " + archiveName + " in ConfigMap " + cmName + " (binaryData)");
             }
 
-            if (alreadyRunning) {
-                // Fix replica count if a previous test left it wrong.
-                var ss = client.apps().statefulSets().inNamespace(OPENSHIFT_NAMESPACE)
-                        .withName(deploymentName).get();
-                if (ss != null && ss.getSpec().getReplicas() != serverDescriptor.getReplicas()) {
-                    log.info("StatefulSet " + deploymentName + " has replicas="
-                            + ss.getSpec().getReplicas() + " but descriptor wants "
-                            + serverDescriptor.getReplicas() + " — re-applying CR and scaling");
-                    client.load(
-                            new FileInputStream(new File(
-                                    String.format("target/%s-operator.yaml",
-                                            deploymentName))))
-                            .inNamespace(OPENSHIFT_NAMESPACE).createOrReplace();
-                    client.apps().statefulSets().inNamespace(OPENSHIFT_NAMESPACE)
-                            .withName(deploymentName).scale(serverDescriptor.getReplicas());
-                }
+            // Delegate pod creation/readiness/UID-tracking to the provisioner.
+            // The provisioner creates or re-applies the cluster resources (CR or Helm release),
+            // waits for all pods to be Ready, and returns whether any pod was recycled.
+            boolean anyPodRecycled = provisioner.deployServer(client, serverDescriptor, alreadyRunning);
 
-                boolean allPodsPresent = true;
-                for (int i = 0; i < serverDescriptor.getReplicas(); i++) {
-                    if (client.pods().inNamespace(OPENSHIFT_NAMESPACE)
-                            .withName(deploymentName + "-" + i).get() == null) {
-                        allPodsPresent = false;
-                        break;
-                    }
-                }
-                if (allPodsPresent) {
-                    log.info("Pods already running for deployment " + deploymentName + " — reusing");
-                } else {
-                    log.info("Not all replicas present for " + deploymentName + " — re-applying CR");
-                    client.load(
-                            new FileInputStream(new File(
-                                    String.format("target/%s-operator.yaml",
-                                            deploymentName))))
-                            .inNamespace(OPENSHIFT_NAMESPACE).createOrReplace();
-                    client.apps().statefulSets().inNamespace(OPENSHIFT_NAMESPACE)
-                            .withName(deploymentName).scale(serverDescriptor.getReplicas());
-                }
-            } else {
-                freshDeployment = true;
-                log.info("Deploying WildFlyServer for deployment " + deploymentName);
-                client.load(
-                        new FileInputStream(new File(
-                                String.format("target/%s-operator.yaml",
-                                        deploymentName))))
-                        .inNamespace(OPENSHIFT_NAMESPACE).createOrReplace();
-            }
-
-            boolean anyPodRecycled = false;
-
+            // Shared post-deploy work: archive upload and user configuration.
+            // These are independent of the provisioning mechanism.
             for (int i = 0; i < serverDescriptor.getReplicas(); i++) {
                 String podName = deploymentName + "-" + i;
-                log.info("Waiting for pod " + podName);
-                client.pods().inNamespace(OPENSHIFT_NAMESPACE).withName(podName)
-                        .waitUntilReady(300, TimeUnit.SECONDS);
-
-                // Track pod UID to detect recycling by StatefulSet after failover tests
-                var pod = client.pods().inNamespace(OPENSHIFT_NAMESPACE).withName(podName).get();
-                String currentUid = pod.getMetadata().getUid();
-                Path uidFile = Path.of("target", "." + podName + ".uid");
-                if (alreadyRunning && Files.exists(uidFile)) {
-                    String lastUid = Files.readString(uidFile).trim();
-                    if (!currentUid.equals(lastUid)) {
-                        log.info("Pod " + podName + " was recycled (UID changed) — HAProxy DNS is stale");
-                        anyPodRecycled = true;
-                    }
-                }
-                Files.writeString(uidFile, currentUid);
-
                 ByteArrayOutputStream baos = new ByteArrayOutputStream();
 
                 // Fat image: archive is in the Docker image, no per-pod upload needed
@@ -831,10 +794,10 @@ public class CloudWildFlyContainer implements DeployableContainer<WildFlyOpenShi
             }
 
             if (anyPodRecycled) {
-                // The operator-provisioned strict-routing proxy re-resolves backend pod IPs via
-                // kube_dns (hold valid 10s), so a recycled pod is picked up automatically. Restart
-                // the proxy pods anyway so the new IPs are in effect deterministically before tests
-                // reconnect, rather than waiting out the DNS hold window.
+                // The strict-routing proxy re-resolves backend pod IPs via kube_dns (hold valid 10s),
+                // so a recycled pod is picked up automatically. Restart the proxy pods anyway so the
+                // new IPs are in effect deterministically before tests reconnect, rather than waiting
+                // out the DNS hold window.
                 log.info("Restarting Helm proxy to pick up new pod IP addresses");
                 client.pods().inNamespace(OPENSHIFT_NAMESPACE)
                         .withLabel("app.kubernetes.io/name", deploymentName + "-proxy")
@@ -900,54 +863,12 @@ public class CloudWildFlyContainer implements DeployableContainer<WildFlyOpenShi
     }
 
     private void tearDownDeployment(OpenShiftClient client, String deploymentName, int replicas) {
-        tearDownDeployment(client, deploymentName, replicas, true);
+        provisioner.tearDownDeployment(client, deploymentName, replicas, true);
     }
 
     private void tearDownDeployment(OpenShiftClient client, String deploymentName, int replicas,
             boolean deleteHashFiles) {
-        // Uninstall the Helm-managed proxy before tearing down the WildFly pods.  The operator no
-        // longer garbage-collects the proxy via CR deletion, so an explicit uninstall is required.
-        // A leaked release would be picked up by the next test run and produce baffling results.
-        undeployProxy(deploymentName);
-        try {
-            client.genericKubernetesResources("wildfly.org/v1alpha1", "WildFlyServer")
-                    .inNamespace(OPENSHIFT_NAMESPACE).withName(deploymentName).delete();
-            log.info("Deleted WildFlyServer CR: " + deploymentName);
-        } catch (Exception e) {
-            log.info("No WildFlyServer CR to delete: " + e.getMessage());
-        }
-        try {
-            client.apps().statefulSets().inNamespace(OPENSHIFT_NAMESPACE).withName(deploymentName).delete();
-        } catch (Exception ignored) {}
-        for (int i = 0; i < replicas; i++) {
-            String podName = deploymentName + "-" + i;
-            try {
-                client.pods().inNamespace(OPENSHIFT_NAMESPACE).withName(podName).delete();
-            } catch (Exception ignored) {}
-            try { Files.deleteIfExists(Path.of("target", "." + podName + ".uid")); } catch (Exception ignored) {}
-        }
-        try {
-            client.routes().inNamespace(OPENSHIFT_NAMESPACE).withName(deploymentName + "-route").delete();
-        } catch (Exception ignored) {}
-        if (deleteHashFiles) {
-            try {
-                Path hashDir = Path.of("target");
-                Files.list(hashDir)
-                        .filter(p -> p.getFileName().toString().startsWith("." + deploymentName))
-                        .forEach(p -> { try { Files.delete(p); } catch (Exception ignored) {} });
-            } catch (Exception ignored) {}
-        }
-        // Wait for pods to actually terminate so resources are freed
-        for (int i = 0; i < replicas; i++) {
-            String podName = deploymentName + "-" + i;
-            for (int wait = 0; wait < 60; wait++) {
-                if (client.pods().inNamespace(OPENSHIFT_NAMESPACE).withName(podName).get() == null) {
-                    break;
-                }
-                try { Thread.sleep(2_000); } catch (InterruptedException e) { break; }
-            }
-        }
-        log.info("Teardown complete for deployment " + deploymentName);
+        provisioner.tearDownDeployment(client, deploymentName, replicas, deleteHashFiles);
     }
 
     /**
@@ -1407,41 +1328,6 @@ public class CloudWildFlyContainer implements DeployableContainer<WildFlyOpenShi
     }
 
     private void scaleDownDeployment(OpenShiftClient client, String deploymentName, int replicas) {
-        try {
-            client.genericKubernetesResources("wildfly.org/v1alpha1", "WildFlyServer")
-                    .inNamespace(OPENSHIFT_NAMESPACE).withName(deploymentName)
-                    .edit(cr -> {
-                        @SuppressWarnings("unchecked")
-                        Map<String, Object> spec = (Map<String, Object>) cr.getAdditionalProperties().get("spec");
-                        if (spec != null) {
-                            spec.put("replicas", 0);
-                        }
-                        return cr;
-                    });
-            log.info("Scaled WildFlyServer CR " + deploymentName + " to 0 replicas");
-        } catch (Exception e) {
-            log.warning("Could not scale CR (falling back to full teardown): " + e.getMessage());
-            tearDownDeployment(client, deploymentName, replicas, false);
-            return;
-        }
-        try {
-            client.apps().statefulSets().inNamespace(OPENSHIFT_NAMESPACE)
-                    .withName(deploymentName).scale(0);
-        } catch (Exception ignored) {}
-        try {
-            client.routes().inNamespace(OPENSHIFT_NAMESPACE)
-                    .withName(deploymentName + "-route").delete();
-        } catch (Exception ignored) {}
-        for (int i = 0; i < replicas; i++) {
-            String podName = deploymentName + "-" + i;
-            try { Files.deleteIfExists(Path.of("target", "." + podName + ".uid")); } catch (Exception ignored) {}
-            for (int wait = 0; wait < 60; wait++) {
-                if (client.pods().inNamespace(OPENSHIFT_NAMESPACE).withName(podName).get() == null) {
-                    break;
-                }
-                try { Thread.sleep(2_000); } catch (InterruptedException e) { break; }
-            }
-        }
-        log.info("Scale-down complete for deployment " + deploymentName);
+        provisioner.scaleDownDeployment(client, deploymentName, replicas);
     }
 }

@@ -198,6 +198,59 @@
     </build>
 
     <profiles>
+
+        <!--
+          provisioner-operator profile
+          ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+          Selects the operator-based provisioner explicitly.  This is the default, so this profile
+          is mainly useful to make the choice explicit in CI scripts or for documentation.
+
+          Activate:  mvn test -Pprovisioner-operator
+        -->
+        <profile>
+            <id>provisioner-operator</id>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-surefire-plugin</artifactId>
+                        <configuration>
+                            <systemPropertyVariables>
+                                <wildfly.provisioner>operator</wildfly.provisioner>
+                            </systemPropertyVariables>
+                        </configuration>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+
+        <!--
+          provisioner-helm profile
+          ~~~~~~~~~~~~~~~~~~~~~~~~~
+          Selects the Helm-based provisioner (HelmProvisioner, implemented in task 05).
+          Using this profile before task 05 is complete will fail at runtime with
+          UnsupportedOperationException — the stub is wired but not yet functional.
+
+          Activate:  mvn test -Pprovisioner-helm
+          Combine:   mvn test -Pprovisioner-helm,in-cluster
+        -->
+        <profile>
+            <id>provisioner-helm</id>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-surefire-plugin</artifactId>
+                        <configuration>
+                            <systemPropertyVariables>
+                                <wildfly.provisioner>helm</wildfly.provisioner>
+                            </systemPropertyVariables>
+                        </configuration>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+
         <!--
           in-cluster profile (default)
           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
