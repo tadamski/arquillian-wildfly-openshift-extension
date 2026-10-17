@@ -24,6 +24,7 @@ spec:
       targetPort: admin
       protocol: TCP
 
+{{- if .Values.clustering.enabled }}
 ---
 apiVersion: v1
 kind: Service
@@ -61,3 +62,4 @@ spec:
       port: {{ .Values.service.pingPort }}
       targetPort: ping
       protocol: TCP
+{{- end }}

@@ -289,15 +289,25 @@ public class CloudWildFlyContainer implements DeployableContainer<WildFlyOpenShi
     }
 
     private void fixHttpClientModule(String serverName) throws IOException {
+        // The client-side jars (common, naming, ejb, transaction) are all at the snapshot version,
+        // so the server must run the same version of every one of them. Replacing only "common"
+        // leaves a mixed-version server whose naming handler cannot load classes from common.
+        for (String artifact : new String[] {"common", "naming", "ejb", "transaction"}) {
+            fixHttpClientModule(serverName, artifact);
+        }
+    }
+
+    private void fixHttpClientModule(String serverName, String artifact) throws IOException {
         Path moduleDir = Path.of(serverName, "modules", "system", "layers", "base",
-                "org", "wildfly", "http-client", "common", "main");
+                "org", "wildfly", "http-client", artifact, "main");
         if (!Files.exists(moduleDir)) {
             return;
         }
+        String prefix = "wildfly-http-" + (artifact.equals("common") ? "client-common" : artifact + "-client");
         Path moduleXml = moduleDir.resolve("module.xml");
         String xml = Files.readString(moduleXml, StandardCharsets.UTF_8);
         java.util.regex.Matcher m = java.util.regex.Pattern
-                .compile("wildfly-http-client-common-([^\"]+)\\.jar").matcher(xml);
+                .compile(java.util.regex.Pattern.quote(prefix) + "-([^\"]+)\\.jar").matcher(xml);
         if (!m.find()) {
             return;
         }
@@ -309,12 +319,12 @@ public class CloudWildFlyContainer implements DeployableContainer<WildFlyOpenShi
         if (snapshotVersion == null) {
             return;
         }
-        String newJarName = "wildfly-http-client-common-" + snapshotVersion + ".jar";
+        String newJarName = prefix + "-" + snapshotVersion + ".jar";
         if (oldJarName.equals(newJarName)) {
             return;
         }
         Path snapshotJar = Path.of(System.getProperty("user.home"), ".m2", "repository",
-                "org", "wildfly", "wildfly-http-client", "wildfly-http-client-common",
+                "org", "wildfly", "wildfly-http-client", prefix,
                 snapshotVersion, newJarName);
         if (!Files.exists(snapshotJar)) {
             log.warning("Cannot fix http-client module: jar not found at " + snapshotJar);

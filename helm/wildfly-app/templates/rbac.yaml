@@ -1,6 +1,27 @@
-{{- if gt (int .Values.deploy.replicas) 1 -}}
-{{- $saName := default "default" .Values.deploy.serviceAccountName -}}
+{{- /*
+Clustering RBAC for JGroups KUBE_PING.  Rendered ONLY when clustering.enabled=true.
+
+NOT gated on replicas: three unclustered replicas are a normal topology that needs
+neither JGroups nor pod-listing RBAC (XA recovery is store-mediated, affinity keys on
+jboss.node.name).  Mirrors wildfly-operator pkg/resources/rbac/rbac.go, except that the
+operator gated on `replicas > 1`; the chart makes clustering an explicit topology choice.
+
+Namespace-scoped Role + RoleBinding only -- never a ClusterRole.  Rules are identical to
+the operator's newRole(): get/list/watch on pods and endpoints.
+*/ -}}
+{{- if .Values.clustering.enabled -}}
+{{- $saName := include "wildfly-app.serviceAccountName" . -}}
 {{- $roleName := printf "%s-jgroups-ping" (include "wildfly-app.fullname" .) -}}
+{{- if not .Values.deploy.serviceAccountName }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $saName }}
+  namespace: {{ include "wildfly-app.namespace" . }}
+  labels:
+    {{- include "wildfly-app.labels" . | nindent 4 }}
+{{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role

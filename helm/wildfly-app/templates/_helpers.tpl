@@ -40,6 +40,28 @@ Must match the headlessService value forwarded to wildfly-strict-proxy
 {{- end }}
 
 {{/*
+ServiceAccount the pods run as.
+  - deploy.serviceAccountName set      -> that account (chart does not create it)
+  - else clustering.enabled            -> dedicated "<release>" account (chart creates it, see rbac.yaml)
+  - else                               -> empty: field omitted, pod uses the namespace "default" SA
+The clustering RoleBinding subject MUST be whatever this renders, so both read it from here.
+*/}}
+{{- define "wildfly-app.serviceAccountName" -}}
+{{- if .Values.deploy.serviceAccountName -}}
+{{- .Values.deploy.serviceAccountName -}}
+{{- else if .Values.clustering.enabled -}}
+{{- include "wildfly-app.fullname" . -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+volumeClaimTemplate / volume name.  Default "<release>-volume" == the operator's "<name>-volume".
+*/}}
+{{- define "wildfly-app.storageClaimName" -}}
+{{- default (printf "%s-volume" (include "wildfly-app.fullname" .)) .Values.deploy.storage.claimName -}}
+{{- end }}
+
+{{/*
 Application image reference.
 When image.tag is non-empty renders <repository>:<tag>.
 When image.tag is empty (digest reference like repo@sha256:...) renders <repository> as-is.

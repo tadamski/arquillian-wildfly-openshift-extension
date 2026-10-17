@@ -1,0 +1,33 @@
+{{- /*
+Boot-time CLI script that switches JGroups discovery to KUBE_PING.  Rendered ONLY when
+clustering.enabled=true.
+
+WHY the chart has to do this: the WildFly cloud image's standalone.xml (ejb-dist-cache layer)
+defines only `udp` (multicast PING) and `tcp` (MPING) stacks and the `ee` channel uses `udp`.
+The layer ships the org.jgroups.kubernetes module but does NOT configure KUBE_PING from
+KUBERNETES_NAMESPACE/KUBERNETES_LABELS.  Neither multicast stack discovers peers across pods, so
+without this script every pod forms a singleton view -- a log line, not a crash.
+
+The script is idempotent: a container restart keeps the already-edited standalone.xml.
+It is deliberately a SINGLE-level `if`: the embedded boot-hook CLI rejects nested if-blocks
+(WFLYCLI0009).  It fails loudly if there is no jgroups subsystem -- with clustering.enabled=true
+that is a misconfiguration (image lacks the ejb-dist-cache layer) and must not be silent.
+*/ -}}
+{{- if .Values.clustering.enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "wildfly-app.fullname" . }}-clustering-cli
+  namespace: {{ include "wildfly-app.namespace" . }}
+  labels:
+    {{- include "wildfly-app.labels" . | nindent 4 }}
+data:
+  kube-ping.cli: |
+    if (outcome != success) of /subsystem=jgroups/stack=tcp/protocol=kubernetes.KUBE_PING:read-resource
+      batch
+      /subsystem=jgroups/stack=tcp/protocol=MPING:remove
+      /subsystem=jgroups/stack=tcp/protocol=kubernetes.KUBE_PING:add(add-index=1, module=org.jgroups.kubernetes)
+      /subsystem=jgroups/channel=ee:write-attribute(name=stack, value=tcp)
+      run-batch
+    end-if
+{{- end }}

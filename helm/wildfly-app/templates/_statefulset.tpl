@@ -38,7 +38,11 @@ spec:
         {{- toYaml . | nindent 8 }}
       {{- end }}
     spec:
-      serviceAccountName: {{ default "default" .Values.deploy.serviceAccountName }}
+      {{- /* Only set when clustering.enabled or deploy.serviceAccountName is given;
+             otherwise the pod runs as the namespace "default" SA and no SA is rendered. */}}
+      {{- with (include "wildfly-app.serviceAccountName" .) }}
+      serviceAccountName: {{ . }}
+      {{- end }}
       {{- include "wildfly-app.imagePullSecrets" . | nindent 6 -}}
       containers:
         - name: {{ include "wildfly-app.fullname" . }}
@@ -51,9 +55,11 @@ spec:
             - name: admin
               containerPort: 9990
               protocol: TCP
+            {{- if .Values.clustering.enabled }}
             - name: ping
               containerPort: 8888
               protocol: TCP
+            {{- end }}
           {{- if .Values.deploy.resources }}
           resources:
             {{- toYaml .Values.deploy.resources | nindent 12 }}
@@ -95,12 +101,31 @@ spec:
             # INVARIANT: JAVA_OPTS_APPEND must contain
             # -Djboss.node.name=$(POD_NAME).  Enforced by vap-env-drift.
             # ----------------------------------------------------------------
+            {{- if .Values.clustering.enabled }}
+            # POD_IP — JGroups binds its private interface to the pod IP.  The image default
+            # (jboss.bind.address.private=127.0.0.1) makes peers unreachable even when
+            # KUBE_PING lists them.  Must be defined BEFORE JAVA_OPTS_APPEND references it.
+            - name: POD_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.podIP
+            {{- end }}
+            # jboss.tx.node.id — operator parity (injectNodeIdentity setTxNodeID).
+            # The image ships node-identifier="${jboss.tx.node.id:1}", i.e. the same
+            # non-unique "1" on every pod; XA recovery needs a unique, restart-stable
+            # id per pod.  Set whenever recovery is active.
             - name: JAVA_OPTS_APPEND
               value: >-
                 -Djboss.node.name=$(POD_NAME)
+                {{- if not .Values.deploy.deactivateTransactionRecovery }} -Djboss.tx.node.id=$(POD_NAME){{- end }}
+                {{- if .Values.clustering.enabled }} -Djboss.bind.address.private=$(POD_IP){{- end }}
                 {{- if .Values.deploy.javaOptsAppend }} {{ .Values.deploy.javaOptsAppend }}{{- end }}
-            {{- if gt (int .Values.deploy.replicas) 1 }}
-            # Cloud cluster discovery: JGroups KUBE_PING protocol
+            # Operator parity (envForEJBRecovery): headless Service used by EJB recovery.
+            - name: STATEFULSET_HEADLESS_SERVICE_NAME
+              value: {{ include "wildfly-app.headlessServiceName" . | quote }}
+            {{- if .Values.clustering.enabled }}
+            # Cloud cluster discovery: JGroups KUBE_PING protocol.
+            # Gated on clustering.enabled, NOT on replicas (see values.yaml).
             - name: KUBERNETES_NAMESPACE
               valueFrom:
                 fieldRef:
@@ -108,6 +133,9 @@ spec:
                   fieldPath: metadata.namespace
             - name: KUBERNETES_LABELS
               value: {{ printf "app.kubernetes.io/name=%s,app.kubernetes.io/instance=%s" (include "wildfly-app.fullname" .) .Release.Name | quote }}
+            # Boot hook that configures KUBE_PING (see clustering-configmap.yaml).
+            - name: CLI_LAUNCH_SCRIPT
+              value: /etc/wildfly-clustering/kube-ping.cli
             {{- end }}
             - name: ENABLE_GENERATE_DEFAULT_DATASOURCE
               value: "false"
@@ -123,11 +151,24 @@ spec:
           envFrom:
             {{- tpl (toYaml .Values.deploy.envFrom) . | nindent 12 }}
           {{- end }}
-          {{- if .Values.deploy.storage.enabled }}
+          {{- if or .Values.deploy.storage.enabled .Values.clustering.enabled }}
           volumeMounts:
-            - name: {{ .Values.deploy.storage.claimName }}
+            {{- if .Values.deploy.storage.enabled }}
+            - name: {{ include "wildfly-app.storageClaimName" . }}
               mountPath: /opt/server/standalone/data
+            {{- end }}
+            {{- if .Values.clustering.enabled }}
+            - name: clustering-cli
+              mountPath: /etc/wildfly-clustering
+              readOnly: true
+            {{- end }}
           {{- end }}
+      {{- if .Values.clustering.enabled }}
+      volumes:
+        - name: clustering-cli
+          configMap:
+            name: {{ include "wildfly-app.fullname" . }}-clustering-cli
+      {{- end }}
   {{- if .Values.deploy.storage.enabled }}
   # ---------------------------------------------------------------------------
   # volumeClaimTemplates — CR parity: spec.storage.volumeClaimTemplate
@@ -136,7 +177,7 @@ spec:
   # ---------------------------------------------------------------------------
   volumeClaimTemplates:
     - metadata:
-        name: {{ .Values.deploy.storage.claimName }}
+        name: {{ include "wildfly-app.storageClaimName" . }}
       spec:
         accessModes:
           {{- toYaml .Values.deploy.storage.accessModes | nindent 10 }}

@@ -56,10 +56,15 @@ deploy:
   # Storage — CR parity: spec.storage.volumeClaimTemplate
   # Set storage.enabled: false to use EmptyDir (CI / quick smoke tests).
   # ---------------------------------------------------------------------------
+  # Each pod gets its OWN PVC mounted at standalone/data, which holds the
+  # Narayana file object store, so a per-pod file store is pod-local.
+  # Never set persistentVolumeClaimRetentionPolicy.whenScaled=Delete on this
+  # StatefulSet — it would destroy the store of a scaled-down ordinal.
   storage:
     enabled: true
-    # PVC claim name — StatefulSet creates "<claimName>-<release>-<N>" per pod.
-    claimName: data
+    # volumeClaimTemplate name; StatefulSet creates "<claimName>-<pod>" per pod.
+    # Empty (default) => "<release>-volume", what the operator produced.
+    claimName: ""
     accessModes:
       - ReadWriteOnce
     resources:
@@ -104,7 +109,10 @@ deploy:
   # Security context (optional).
   securityContext: {}
 
-  # Service account name (optional).
+  # Service account name (optional).  Empty => the pod runs as the namespace
+  # "default" SA, unless clustering.enabled, in which case the chart creates and
+  # uses a dedicated "<release>" SA.  If set, that SA is used as-is (and is the
+  # subject of the clustering RoleBinding); the chart does not create it.
   serviceAccountName: ""
 
   # Image pull secrets (optional).
@@ -114,6 +122,36 @@ deploy:
   podAnnotations: {}
 
 # ---------------------------------------------------------------------------
+# Clustering (JGroups KUBE_PING) — OPT-IN topology choice, default OFF.
+#
+# Multi-replica is NOT the same thing as clustered.  Three unclustered replicas
+# behind the strict proxy is a normal, spec-conformant topology:
+#   - XA recovery is store-mediated (shared JDBC store + xaRecoveryNodes=*),
+#     not cluster-mediated: no JGroups involved.
+#   - Affinity / strict routing key on the pod's own jboss.node.name.
+#   - SFSB failover is the only thing clustering buys, and it is not
+#     spec-mandated.
+#
+# When true the chart renders EVERYTHING clustering needs, and nothing else
+# renders it:
+#   - ServiceAccount (unless deploy.serviceAccountName names an existing one)
+#   - Role + RoleBinding <release>-jgroups-ping (get/list/watch pods+endpoints,
+#     namespace-scoped, same rules as the operator)
+#   - the <release>-ping Service and the `ping` container port
+#   - KUBERNETES_NAMESPACE / KUBERNETES_LABELS env (KUBE_PING discovery inputs)
+#   - serviceAccountName on the pod spec
+# When false (default) none of the above is rendered.
+#
+# The conformance testsuite exercises SFSB distribution and therefore needs
+# clustering.enabled=true — that DIFFERS from this default (task 05 must set it).
+#
+# Without the RBAC, discovery fails silently: every pod forms a singleton
+# view and the only symptom is a log line.
+# ---------------------------------------------------------------------------
+clustering:
+  enabled: false
+
+# ---------------------------------------------------------------------------
 # Services
 # ---------------------------------------------------------------------------
 service:
@@ -121,7 +159,8 @@ service:
   port: 8080
   # Admin/management port — used by probes and HAProxy health checks.
   adminPort: 9990
-  # JGroups clustering ping port (ping Service only).
+  # JGroups clustering ping port (ping Service only; rendered only when
+  # clustering.enabled).
   pingPort: 8888
 
 # ---------------------------------------------------------------------------
