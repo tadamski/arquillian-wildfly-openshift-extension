@@ -373,7 +373,7 @@ Update this table as tasks complete.
 | 02b | **FOLLOW-UP** — close 4 of 5 residual gaps | done — residual list reduced to I13 only |
 | 02c | **FOLLOW-UP** — policies under a real install (helm identity, cluster-scoped VAP names) | done |
 | 03 | Helm chart: StatefulSet + services | done — CRC-verified, zero wrong-pod on scale 1→3→1 |
-| 04 | Clustering RBAC + storage parity (**clustering optional**) | not started |
+| 04 | Clustering RBAC + storage parity (**clustering optional**) | done — `clustering.enabled` default off; fixed http-client jar skew that made gate `02` unreliable |
 | 04a | **ARCH** — keep both provisioning paths alive | not started — run before `05` |
 | 05 | Testsuite wiring: chart **alongside** CR | not started |
 | 06 | **GATE 2** — same suite under both provisioners, compared | not started |

@@ -104,3 +104,94 @@ and the four recovery test results with bucket classification.
 
 Note which value the conformance testsuite needs (`clustering.enabled=true`, since it exercises
 SFSB distribution) and flag that it differs from the chart default — task `05` has to set it.
+
+---
+
+## Result
+
+Committed as `0d9b928`. Written up by the architect from the implementing agent's report after the
+agent stalled; the verification below is the agent's, observed live on CRC.
+
+### Clustering is now opt-in
+
+`clustering.enabled`, default **`false`**, gates the ServiceAccount, Role, RoleBinding, the `-ping`
+Service, the KUBE_PING env, and the boot-script ConfigMap. The old `replicas > 1` condition in
+`rbac.yaml` is gone.
+
+- **Off (default):** no ServiceAccount, Role, RoleBinding, ping Service or ConfigMap renders.
+  Routing through the strict proxy works.
+- **On:** 3 replicas form the view `(3) [clu-0, clu-1, clu-2]`. Deleting the RoleBinding collapsed
+  it to a view of 1; restoring it returned it to 3 — so the RBAC is demonstrably load-bearing
+  rather than incidental.
+- RBAC is namespace-scoped: `get`/`list`/`watch` on pods and endpoints. The ServiceAccount cannot
+  list pods in `default`, and no ClusterRoleBinding exists.
+
+### Storage
+
+Each pod gets its own PVC (`<release>-volume-<release>-N`). UIDs and contents were identical after
+deleting all pods, so the per-pod store survives pod replacement. Chart pods reach Postgres —
+`PostgreSQLDS` and `TxStoreDS` both return true.
+
+### Recovery tests — all four pass
+
+Run on the operator path. Buckets per README §6.
+
+| Test | Bucket | Result |
+|---|---|---|
+| `JdbcTxStoreRecoveryTestCase` | shared JDBC + `xaRecoveryNodes=*` | 3/3 in the full run (see caveat) |
+| `JpaCrashRecoveryTestCase` | shared JDBC + `xaRecoveryNodes=*` | 5/5 |
+| `FileStoreRecoveryLimitationTestCase` | per-pod file/PVC | 1/1 standalone |
+| `TxRecoveryTestCase` | per-pod file/PVC | 2/2 |
+
+**Not captured:** which pod recovered each in-doubt branch, and what
+`FileStoreRecoveryLimitationTestCase` actually observed. Overlapping Maven runs overwrote the
+surefire reports. Since that test is a *negative* test, its pass is **not yet evidence** that the
+orphaned-store case was exercised — task `04b`-equivalent follow-up or task `06` must confirm it.
+
+### Finding 1 — http-client version skew (fixed here)
+
+`CloudWildFlyContainer.fixHttpClientModule` replaced only the `common` jar with the 2.2.0 snapshot,
+leaving `naming`, `ejb` and `transaction` at 2.1.5. WEJBHTTP-153 removed
+`org.wildfly.httpclient.common.HttpServerHelper`, which naming 2.1.5 still references, so the
+naming module failed to install, `/wildfly-services/naming` was never registered, and pod-direct
+JNDI lookups returned 404 from a server that otherwise looked healthy.
+
+Three cached `server-*` images existed: one skewed, two consistent. Results therefore depended on
+which image a deployment happened to get — **which is why gate `02` reported GREEN.** That baseline
+was luck, not evidence.
+
+Fixed by swapping all four jars. **Cached `server-*` trees must be rebuilt after any change to
+`fixHttpClientModule`.** No version-consistency guard was added — recommended follow-up: fail fast
+at provisioning when the four module versions disagree.
+
+### Finding 2 — the image does not configure KUBE_PING
+
+The server image ships the `org.jgroups.kubernetes` module but does not configure it, so correct
+RBAC alone still yields views of 1. The chart works around this with a `CLI_LAUNCH_SCRIPT`
+ConfigMap that swaps MPING for KUBE_PING on the `tcp` stack (single-level `if` only — the boot hook
+rejects nested blocks).
+
+**This workaround is in the wrong place.** The chart should not carry knowledge of the server's
+JGroups stack; this belongs in the image or a Galleon layer. Same shape as the `jboss.node.name`
+Galleon gap in README §4 and worth tracking with it.
+
+### Caveat — stale client pod on standalone reruns
+
+`JdbcTxStoreRecoveryTestCase.testJpaTransactionBaseline` returns 504 after 310s on every standalone
+rerun, but passes in a full run with a fresh `client-0`. `/proc/net/tcp` showed the client JVM in
+`SYN_SENT` to a ClusterIP no current Service owns, while the harness recreates `txstore-proxy` on
+every run. This is a harness artifact of reusing a retained client pod, not a chart or recovery
+defect. The client-pod lifecycle belongs to task `05`.
+
+### For task 05
+
+The conformance suite needs **`clustering.enabled=true`** (it exercises SFSB distribution), while
+the chart default is `false`. Task `05` must set it explicitly.
+
+### Residuals
+
+- `helm uninstall` leaves StatefulSet PVCs behind — teardown must handle this (task `05`).
+- `persistentVolumeClaimRetentionPolicy.whenScaled` must **never** be `Delete`; it would destroy the
+  per-pod object store.
+- No provisioning-time guard against http-client version skew.
+- The KUBE_PING workaround should migrate out of the chart.
