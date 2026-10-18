@@ -93,7 +93,11 @@ data:
 
     # ---------------------------------------------------------------------------
     # Per-pod backends — one per ordinal up to MAX (0..{{ sub $max 1 }}).
-    # Health check: HTTP on :{{ $healthPort }}/health/ready, fall 2 inter 2s rise 2.
+    # Health check: HTTP on :{{ $healthPort }}/health/ready, fall 2 inter 1s rise 2.
+    # fall 2 / rise 2 are CORRECTNESS-CRITICAL (README §2): under strict routing a false DOWN
+    # aborts an in-flight transaction; two consecutive failures required before declaring DOWN.
+    # inter 1s (was 2s): promotion window [rise*inter, 2*rise*inter) = [1s, 2s).
+    # The previous operator proxy used 1s; reverting restores resume-to-traffic latency.
     # ---------------------------------------------------------------------------
     {{- range $i := until $max }}
     backend be_{{ $deployment }}-{{ $i }}
@@ -102,7 +106,7 @@ data:
         http-check expect status 200
         # CRITICAL: srv_is_up check / single-server backend ensures a down pod fails closed (503), NEVER rerouted.
         # server points at <pod>.<headless>.<ns>.svc.<domain> with resolvers kube and init-addr none
-        server {{ $deployment }}-{{ $i }} {{ $deployment }}-{{ $i }}.{{ $headless }}.{{ $ns }}.svc.{{ $domain }}:{{ $port }} check port {{ $healthPort }} resolvers kube check inter 2s fall 2 rise 2 init-addr none
+        server {{ $deployment }}-{{ $i }} {{ $deployment }}-{{ $i }}.{{ $headless }}.{{ $ns }}.svc.{{ $domain }}:{{ $port }} check port {{ $healthPort }} resolvers kube check inter 1s fall 2 rise 2 init-addr none
     {{ end }}
     # Round-robin backend for tokenless requests (new sessions, stateless calls).
     # If all servers are DOWN, HAProxy returns 503 naturally.
@@ -111,5 +115,5 @@ data:
         option httpchk GET /health/ready HTTP/1.0
         http-check expect status 200
         {{- range $i := until $max }}
-        server {{ $deployment }}-{{ $i }} {{ $deployment }}-{{ $i }}.{{ $headless }}.{{ $ns }}.svc.{{ $domain }}:{{ $port }} check port {{ $healthPort }} resolvers kube check inter 2s fall 2 rise 2 init-addr none
+        server {{ $deployment }}-{{ $i }} {{ $deployment }}-{{ $i }}.{{ $headless }}.{{ $ns }}.svc.{{ $domain }}:{{ $port }} check port {{ $healthPort }} resolvers kube check inter 1s fall 2 rise 2 init-addr none
         {{- end }}

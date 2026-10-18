@@ -11,7 +11,6 @@ import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileNotFoundException;
-import java.io.FileWriter;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URISyntaxException;
@@ -100,7 +99,6 @@ public class CloudWildFlyContainer implements DeployableContainer<WildFlyOpenShi
     private static final Set<String> usersConfigured = ConcurrentHashMap.newKeySet();
     private static final Set<String> executorDeployed = ConcurrentHashMap.newKeySet();
     private static final Set<String> routeTimeoutSet = ConcurrentHashMap.newKeySet();
-    private static final Set<String> yamlGenerated = ConcurrentHashMap.newKeySet();
     /** Proxy releases installed by this JVM; used to guard against double-installs and leak-free teardown. */
     private static final Set<String> proxyInstalled = ConcurrentHashMap.newKeySet();
     private static volatile boolean rbacConfigured = false;
@@ -131,10 +129,7 @@ public class CloudWildFlyContainer implements DeployableContainer<WildFlyOpenShi
             return new HelmProvisioner();
         }
         log.info("Using OperatorProvisioner (default)");
-        return new OperatorProvisioner(
-                yamlGenerated,
-                this::generateOperatorYaml,
-                this::undeployProxy);
+        return new OperatorProvisioner(yaml, dockerClientConfig.getRegistryUrl(), this::undeployProxy);
     }
 
     private GalleonBuilder configureGalleonBuilder() throws NoLocalRepositoryManagerException, ProvisioningException {
@@ -384,7 +379,7 @@ public class CloudWildFlyContainer implements DeployableContainer<WildFlyOpenShi
      * {@code SecurityException: Authentication failed} on every cycle.
      * <p>
      * By writing this file into the server and pointing {@code wildfly.config.url} at it (see
-     * {@link #generateOperatorYaml(WildFlyServerDescriptor)}), the JVM default authentication context
+     * {@link OperatorProvisioner#generateCrYaml}), the JVM default authentication context
      * carries the same {@code jta}/{@code jboss} match rule used by the deployment configs, so the
      * recovery thread can authenticate. The credential matches the configured application user.
      */
@@ -1154,106 +1149,6 @@ public class CloudWildFlyContainer implements DeployableContainer<WildFlyOpenShi
                         "</jboss-deployment-structure>",
                 deploymentName));
 
-    }
-
-    @SuppressWarnings("unchecked")
-    private void generateOperatorYaml(WildFlyServerDescriptor serverDescriptor)
-            throws FileNotFoundException, IOException {
-        String deploymentName = serverDescriptor.getDeploymentName();
-        if (!yamlGenerated.add(deploymentName)) {
-            return;
-        }
-        log.info("Generating WildFlyServer Yaml for deployment " + deploymentName);
-
-        Map<String, Object> data = yaml.load(new FileInputStream("operator-template.yaml"));
-        ((Map<String, Object>) data.get("metadata")).put("name", deploymentName);
-        Map<String, Object> specMap = (Map<String, Object>) data.get("spec");
-        specMap.put("applicationImage",
-                String.format("%s/%s/%s:latest", dockerClientConfig.getRegistryUrl(), OPENSHIFT_NAMESPACE,
-                        serverDescriptor.getServerName()));
-        specMap.put("replicas", serverDescriptor.getReplicas());
-        if (serverDescriptor.isDeactivateTransactionRecovery()) {
-            // Crash-recovery tests leave an intentionally-unrecoverable XA branch; the operator's
-            // scale-down transaction recovery would otherwise hold the pod forever. See
-            // WildFlyServerDescriptor#setDeactivateTransactionRecovery.
-            specMap.put("deactivateTransactionRecovery", true);
-        }
-
-        // envVars is typed as List<Map<String,String>> for the common case but SnakeYAML only sees
-        // Map at runtime, so the downward-API entry (which needs nested maps) is safe to add as a
-        // raw Map<String,Object> via the unchecked cast — the type parameter is erased at runtime.
-        @SuppressWarnings("unchecked")
-        List<Map<String, Object>> envVars = (List<Map<String, Object>>) (List<?>) new ArrayList<>(serverDescriptor.getSystemProperties());
-
-        // Inject POD_NAME from the downward API so the node-name option below can reference it.
-        // The operator previously did this automatically when spec.proxy.enabled: true; task 01
-        // takes it over explicitly because proxy.enabled is now false (Helm installs the proxy).
-        Map<String, Object> podNameEnv = new HashMap<>();
-        podNameEnv.put("name", "POD_NAME");
-        Map<String, Object> valueFrom = new HashMap<>();
-        Map<String, Object> fieldRef = new HashMap<>();
-        fieldRef.put("fieldPath", "metadata.name");
-        valueFrom.put("fieldRef", fieldRef);
-        podNameEnv.put("valueFrom", valueFrom);
-        envVars.add(podNameEnv);
-
-        // Append -Djboss.node.name=$(POD_NAME) to JAVA_OPTS_APPEND, merging with any existing value
-        // so descriptors that already set JAVA_OPTS_APPEND (e.g. recovery authentication) keep theirs.
-        // The affinity token in EJB-over-HTTP equals jboss.node.name, so every pod must report a
-        // distinct name — without this injection all pods default to node.name=1 and routing breaks.
-        String nodeNameOpt = "-Djboss.node.name=$(POD_NAME)";
-        @SuppressWarnings("unchecked")
-        Map<String, Object> existingNodeName = (Map<String, Object>) (Map<?,?>) envVars.stream()
-                .filter(e -> "JAVA_OPTS_APPEND".equals(e.get("name")))
-                .findFirst().orElse(null);
-        if (existingNodeName != null) {
-            existingNodeName.put("value", (existingNodeName.get("value") + " " + nodeNameOpt).trim());
-        } else {
-            Map<String, Object> javaOpts = new HashMap<>();
-            javaOpts.put("name", "JAVA_OPTS_APPEND");
-            javaOpts.put("value", nodeNameOpt);
-            envVars.add(javaOpts);
-        }
-
-        // Point the JVM default Elytron authentication context at the server-level wildfly-config.xml
-        // (written by configureRecoveryAuthentication) so the global Narayana recovery thread has an
-        // outbound identity. Only relevant when the server configures users.
-        if (serverDescriptor.getPrincipal() != null && serverDescriptor.getPassword() != null) {
-            String configUrlOpt = "-Dwildfly.config.url=file:/opt/wildfly/standalone/configuration/wildfly-config.xml";
-            @SuppressWarnings("unchecked")
-            Map<String, Object> existing = (Map<String, Object>) (Map<?,?>) envVars.stream()
-                    .filter(e -> "JAVA_OPTS_APPEND".equals(e.get("name")))
-                    .findFirst().orElse(null);
-            if (existing != null) {
-                existing.put("value", (existing.get("value") + " " + configUrlOpt).trim());
-            } else {
-                Map<String, Object> javaOpts = new HashMap<>();
-                javaOpts.put("name", "JAVA_OPTS_APPEND");
-                javaOpts.put("value", configUrlOpt);
-                envVars.add(javaOpts);
-            }
-        }
-        // Hollow image: mount the archive ConfigMap so the deployment scanner picks it up on every pod (re)start
-        // Fat image: archive is baked into the Docker image — no ConfigMap needed
-        if (!serverDescriptor.isFatImage()) {
-            String archiveName = serverDescriptor.getArchive().getName();
-            Path localArchive = Path.of("target", archiveName);
-            if (Files.exists(localArchive) && Files.size(localArchive) < 900_000) {
-                String cmName = deploymentName + "-archive";
-                specMap.put("configMaps", List.of(cmName));
-                Map<String, Object> archiveDirEnv = new HashMap<>();
-                archiveDirEnv.put("name", "CONFIGMAP_ARCHIVE_DIR");
-                archiveDirEnv.put("value", "/etc/configmaps/" + cmName);
-                envVars.add(archiveDirEnv);
-            }
-        }
-
-        if (!envVars.isEmpty()) {
-            specMap.put("env", envVars);
-        }
-        FileWriter writer = new FileWriter(
-                String.format("target/%s-operator.yaml", deploymentName));
-        yaml.dump(data, writer);
     }
 
     private void setupPodRbac(OpenShiftClient client) {
