@@ -650,7 +650,8 @@ public class CloudWildFlyContainer implements DeployableContainer<WildFlyOpenShi
     }
 
     private void deployWildFlyServer(WildFlyServerDescriptor serverDescriptor)
-            throws FileNotFoundException, IOException, InterruptedException, ExecutionException, TimeoutException {
+            throws FileNotFoundException, IOException, InterruptedException, ExecutionException, TimeoutException,
+                   DeploymentException {
         String deploymentName = serverDescriptor.getDeploymentName();
         String serverName = serverDescriptor.getServerName();
         Path serverHashFile = Path.of("target", "." + deploymentName + ".server-hash");
@@ -761,10 +762,11 @@ public class CloudWildFlyContainer implements DeployableContainer<WildFlyOpenShi
                         }
                     }
                     if (needsUpload) {
+                        long markerBefore = remoteFileMtime(client, podName, remotePath + ".deployed");
                         client.pods().inNamespace(OPENSHIFT_NAMESPACE).withName(podName)
                                 .file(remotePath)
                                 .upload(localArchive);
-                        waitForDeploymentScanner(client, podName, archiveName);
+                        waitForDeploymentScanner(client, podName, archiveName, markerBefore);
                     }
                 }
                 if ((serverDescriptor.getPrincipal() != null) && (serverDescriptor.getPassword() != null)
@@ -832,30 +834,70 @@ public class CloudWildFlyContainer implements DeployableContainer<WildFlyOpenShi
         Files.writeString(serverHashFile, serverName);
     }
 
-    private void waitForDeploymentScanner(OpenShiftClient client, String podName, String archiveName)
-            throws InterruptedException {
-        String deployedMarker = "/opt/wildfly/standalone/deployments/" + archiveName + ".deployed";
+    /**
+     * Returns the mtime (seconds since epoch) of {@code path} on {@code podName}, or {@code -1}
+     * if the file is absent or the stat call fails.
+     */
+    private long remoteFileMtime(OpenShiftClient client, String podName, String path) {
+        try {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            try (var exec = client.pods().inNamespace(OPENSHIFT_NAMESPACE).withName(podName)
+                    .writingOutput(out).writingError(out)
+                    .exec("stat", "-c", "%Y", path)) {
+                int exitCode = exec.exitCode().get(10, TimeUnit.SECONDS);
+                if (exitCode != 0) return -1;
+                return Long.parseLong(out.toString(StandardCharsets.UTF_8).trim());
+            }
+        } catch (Exception e) {
+            return -1;
+        }
+    }
+
+    /**
+     * Waits until the deployment scanner on {@code podName} has processed a fresh deployment of
+     * {@code archiveName}, as evidenced by {@code <archive>.deployed} existing with an mtime
+     * strictly newer than {@code markerMtimeBefore}.
+     *
+     * <p>Using the mtime baseline rather than mere existence prevents the common false-positive
+     * where a stale {@code .deployed} marker from a previous test class is still on disk when a
+     * new upload lands: {@code test -f} returns 0 immediately, the harness believes the new
+     * deployment is live, and the scanner processes the upload a second later — mid-test.
+     *
+     * @param markerMtimeBefore mtime of the {@code .deployed} marker recorded immediately before
+     *                          the upload, or {@code -1} if the marker was absent at that point.
+     *                          Use {@link #remoteFileMtime} to obtain this value.
+     * @throws DeploymentException if a {@code .failed} marker appears (new, per mtime baseline),
+     *                             or if the 30 s deadline expires without a fresh deployment.
+     */
+    private void waitForDeploymentScanner(OpenShiftClient client, String podName, String archiveName,
+            long markerMtimeBefore)
+            throws InterruptedException, DeploymentException {
+        String deployDir = "/opt/wildfly/standalone/deployments/";
+        String deployedMarker = deployDir + archiveName + ".deployed";
+        String failedMarker  = deployDir + archiveName + ".failed";
         long deadline = System.currentTimeMillis() + 30_000;
 
         while (System.currentTimeMillis() < deadline) {
-            try {
-                ByteArrayOutputStream out = new ByteArrayOutputStream();
-                try (var exec = client.pods().inNamespace(OPENSHIFT_NAMESPACE).withName(podName)
-                        .writingOutput(out).writingError(out)
-                        .exec("test", "-f", deployedMarker)) {
-                    int exitCode = exec.exitCode().get(10, TimeUnit.SECONDS);
-                    if (exitCode == 0) {
-                        log.info("Deployment " + archiveName + " confirmed on " + podName);
-                        return;
-                    }
-                }
-            } catch (Exception e) {
-                // ignore and retry
+            // Check for a fresh .failed marker first.
+            long failedMtime = remoteFileMtime(client, podName, failedMarker);
+            if (failedMtime > markerMtimeBefore) {
+                throw new DeploymentException("Deployment of " + archiveName + " on " + podName
+                        + " failed (scanner wrote .failed marker)");
             }
+
+            long deployedMtime = remoteFileMtime(client, podName, deployedMarker);
+            if (deployedMtime > markerMtimeBefore) {
+                log.info("Deployment " + archiveName + " confirmed on " + podName);
+                return;
+            }
+
             Thread.sleep(500);
         }
-        log.warning("Timed out waiting for " + archiveName + " on " + podName + " (30s) — proceeding");
+        throw new DeploymentException("Timed out (30s) waiting for fresh deployment of "
+                + archiveName + " on " + podName
+                + " — stale marker was present before upload, scanner did not produce a newer one");
     }
+
 
     private void tearDownDeployment(OpenShiftClient client, String deploymentName, int replicas) {
         provisioner.tearDownDeployment(client, deploymentName, replicas, true);
@@ -1090,7 +1132,7 @@ public class CloudWildFlyContainer implements DeployableContainer<WildFlyOpenShi
     }
 
     public void deployArquillianTestExecutor(String deploymentName, String archiveName, int replicas)
-            throws IOException, InterruptedException {
+            throws IOException, InterruptedException, DeploymentException {
         // Key on deploymentName+archiveName: if the test class changes the dependency (archiveName),
         // the executor WAR's jboss-deployment-structure.xml differs and must be re-uploaded.
         String guardKey = deploymentName + "/" + archiveName;
@@ -1109,23 +1151,27 @@ public class CloudWildFlyContainer implements DeployableContainer<WildFlyOpenShi
         try (OpenShiftClient client = new KubernetesClientBuilder().withConfig(openShiftConfig).build()
                 .adapt(OpenShiftClient.class)) {
             log.info("Adding arquillian service for deployment " + deploymentName);
+            String deployDir = "/opt/wildfly/standalone/deployments/";
             for (int i = 0; i < replicas; i++) {
                 String podName = deploymentName + "-" + i;
+                // Capture mtime baselines BEFORE upload so the mtime-aware wait can
+                // distinguish a fresh .deployed marker from a stale one left by the
+                // previous test class.
+                long executorBefore = remoteFileMtime(client, podName,
+                        deployDir + serviceArchive.getName() + ".deployed");
+                long mainBefore = remoteFileMtime(client, podName,
+                        deployDir + archiveName + ".deployed");
                 log.info("Uploading test executor WAR to " + podName);
                 client.pods().inNamespace(OPENSHIFT_NAMESPACE).withName(podName)
-                        .file("/opt/wildfly/standalone/deployments/" + serviceArchive.getName())
+                        .file(deployDir + serviceArchive.getName())
                         .upload(Path.of("target", serviceArchive.getName()));
-                // Wait for the executor itself to be deployed.
-                waitForDeploymentScanner(client, podName, serviceArchive.getName());
-                // Wait for the main archive to settle as well.  When the scanner processes
-                // both the executor WAR and the main archive in the same batch, WildFly
-                // replaces them together.  waitForDeploymentScanner on the executor alone
-                // returns while the main archive replacement is still in progress — the test
-                // then fires into a half-redeployed server and the XNIO connection pool is
-                // destroyed.  Waiting for the main archive quiesces the server before the
-                // first test dispatch.
+                // Wait for the executor to be freshly deployed.
+                waitForDeploymentScanner(client, podName, serviceArchive.getName(), executorBefore);
+                // Wait for the main archive to settle.  The executor and the main archive
+                // land in the same scanner batch; both get replaced together.  Without this
+                // second wait the harness returns while client.war is still mid-redeploy.
                 if (!serviceArchive.getName().equals(archiveName)) {
-                    waitForDeploymentScanner(client, podName, archiveName);
+                    waitForDeploymentScanner(client, podName, archiveName, mainBefore);
                 }
             }
         }
