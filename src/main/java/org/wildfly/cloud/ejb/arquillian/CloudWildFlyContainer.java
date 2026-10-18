@@ -1219,7 +1219,7 @@ public class CloudWildFlyContainer implements DeployableContainer<WildFlyOpenShi
         } catch (Exception e) {
             log.warning("Scale-down of " + deploymentName + " failed: " + e.getMessage());
         }
-        executorDeployed.remove(deploymentName);
+        executorDeployed.removeIf(key -> key.startsWith(deploymentName + "/"));
         for (int i = 0; i < serverDescriptor.getReplicas(); i++) {
             usersConfigured.remove(deploymentName + "-" + i);
         }
