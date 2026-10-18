@@ -1090,9 +1090,12 @@ public class CloudWildFlyContainer implements DeployableContainer<WildFlyOpenShi
     }
 
     public void deployArquillianTestExecutor(String deploymentName, String archiveName, int replicas)
-            throws IOException {
-        if (!executorDeployed.add(deploymentName)) {
-            log.info("Test executor already deployed for " + deploymentName + " — skipping");
+            throws IOException, InterruptedException {
+        // Key on deploymentName+archiveName: if the test class changes the dependency (archiveName),
+        // the executor WAR's jboss-deployment-structure.xml differs and must be re-uploaded.
+        String guardKey = deploymentName + "/" + archiveName;
+        if (!executorDeployed.add(guardKey)) {
+            log.info("Test executor already deployed for " + guardKey + " — skipping");
             return;
         }
         WebArchive serviceArchive = ShrinkWrap.create(WebArchive.class, "arquillian-test-executor.war");
@@ -1107,11 +1110,12 @@ public class CloudWildFlyContainer implements DeployableContainer<WildFlyOpenShi
                 .adapt(OpenShiftClient.class)) {
             log.info("Adding arquillian service for deployment " + deploymentName);
             for (int i = 0; i < replicas; i++) {
-                log.info("Waiting for pod " + deploymentName + "-" + i);
-                ByteArrayOutputStream baos = new ByteArrayOutputStream();
-                client.pods().inNamespace(OPENSHIFT_NAMESPACE).withName(deploymentName + "-" + i)
+                String podName = deploymentName + "-" + i;
+                log.info("Uploading test executor WAR to " + podName);
+                client.pods().inNamespace(OPENSHIFT_NAMESPACE).withName(podName)
                         .file("/opt/wildfly/standalone/deployments/" + serviceArchive.getName())
                         .upload(Path.of("target", serviceArchive.getName()));
+                waitForDeploymentScanner(client, podName, serviceArchive.getName());
             }
         }
     }
