@@ -1115,7 +1115,18 @@ public class CloudWildFlyContainer implements DeployableContainer<WildFlyOpenShi
                 client.pods().inNamespace(OPENSHIFT_NAMESPACE).withName(podName)
                         .file("/opt/wildfly/standalone/deployments/" + serviceArchive.getName())
                         .upload(Path.of("target", serviceArchive.getName()));
+                // Wait for the executor itself to be deployed.
                 waitForDeploymentScanner(client, podName, serviceArchive.getName());
+                // Wait for the main archive to settle as well.  When the scanner processes
+                // both the executor WAR and the main archive in the same batch, WildFly
+                // replaces them together.  waitForDeploymentScanner on the executor alone
+                // returns while the main archive replacement is still in progress — the test
+                // then fires into a half-redeployed server and the XNIO connection pool is
+                // destroyed.  Waiting for the main archive quiesces the server before the
+                // first test dispatch.
+                if (!serviceArchive.getName().equals(archiveName)) {
+                    waitForDeploymentScanner(client, podName, archiveName);
+                }
             }
         }
     }
