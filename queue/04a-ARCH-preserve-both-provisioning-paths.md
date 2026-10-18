@@ -94,7 +94,7 @@ the operator-path run matching gate `02`, and the three re-scoped task files.
 
 ### Mechanism decision
 
-**Pluggable provisioner, one branch.**  Chosen for measurement-integrity reasons set out in Step 1.
+**Pluggable provisioner, one branch.** Chosen for measurement-integrity reasons set out in Step 1.
 The two-branch option was rejected: any diff under `src/test/java/**` between branches voids the
 gate 06 comparison, and enforcing that invariant across an active review cycle is operationally
 unsustainable.
@@ -106,34 +106,52 @@ Three new files in `src/main/java/…/arquillian/`:
 | File | Role |
 |---|---|
 | [`Provisioner.java`](../src/main/java/org/wildfly/cloud/ejb/arquillian/Provisioner.java) | Interface: `deployServer`, `tearDownDeployment`, `scaleDownDeployment` |
-| [`OperatorProvisioner.java`](../src/main/java/org/wildfly/cloud/ejb/arquillian/OperatorProvisioner.java) | Current behaviour, moved verbatim — no logic changed |
+| [`OperatorProvisioner.java`](../src/main/java/org/wildfly/cloud/ejb/arquillian/OperatorProvisioner.java) | All operator-specific logic: CR generation (`generateCrYaml`), CR apply/re-apply, scale-down, teardown |
 | [`HelmProvisioner.java`](../src/main/java/org/wildfly/cloud/ejb/arquillian/HelmProvisioner.java) | Stub — throws `UnsupportedOperationException`; task 05 fills it in |
 
 `CloudWildFlyContainer` now:
 - Instantiates the active `Provisioner` in its constructor from `System.getProperty("wildfly.provisioner", "operator")`
-- Delegates `deployWildFlyServer` / `tearDownDeployment` / `scaleDownDeployment` to it
+- Delegates `deployServer` / `tearDownDeployment` / `scaleDownDeployment` to it
 - Keeps all shared logic (RBAC, archive upload, proxy deploy, readiness waits, route timeout) in place
+- Contains no operator-specific code: `generateOperatorYaml` and `yamlGenerated` are gone
 
 `pom.xml` gains two new profiles:
 - `provisioner-operator` — sets `-Dwildfly.provisioner=operator` (makes the default explicit)
 - `provisioner-helm` — sets `-Dwildfly.provisioner=helm` (task 05 stub until gate 06)
 
-### Verification
+### The seam
+
+Everything CR-specific is now inside `OperatorProvisioner`:
+- Template load (`operator-template.yaml`)
+- `applicationImage`, `replicas`, `deactivateTransactionRecovery` knob
+- `POD_NAME` downward-API injection, `JAVA_OPTS_APPEND` assembly
+- ConfigMap wiring for hollow-image archive delivery
+- CR apply, stale-CR teardown, scale-down via CR edit
+
+`HelmProvisioner` is symmetric: it will own the equivalent Helm-side logic in task 05. Neither
+provisioner touches `src/test/java/**`. Task 07 ("delete the operator path") becomes "delete
+`OperatorProvisioner.java` and `operator-template.yaml`" — no shared-class edits required.
+
+### Compile and diff verification
 
 ```
 mvn -o test-compile   → BUILD SUCCESS (no errors; pre-existing deprecation warnings only)
 git diff --stat -- 'src/test/java/**'   → (empty — no test code touched)
 ```
 
-Changed files:
-- `pom.xml` — two provisioner profiles (+53 lines)
-- `src/main/java/…/CloudWildFlyContainer.java` — wiring only (−156 net lines; logic moved, not changed)
+Changed files (final state across both commits):
+- `pom.xml` — two provisioner profiles
+- `src/main/java/…/CloudWildFlyContainer.java` — provisioner wiring only; `generateOperatorYaml` and `yamlGenerated` removed
 - `src/main/java/…/Provisioner.java` — new interface
-- `src/main/java/…/OperatorProvisioner.java` — moved logic
+- `src/main/java/…/OperatorProvisioner.java` — all operator logic including CR generation
 - `src/main/java/…/HelmProvisioner.java` — new stub
+
+### Operator-path conformance run (`-Pin-cluster`)
+
+See task `02` Result for counts and failure classification.
 
 ### Downstream task status
 
-- **`05`** — re-scoped (already updated): "chart install alongside CR creation"; implements `HelmProvisioner`.
-- **`06`** — re-scoped (already updated): comparison gate — same suite under both provisioners, results compared.
-- **`07`** — re-scoped (already updated): DEFERRED; trigger is an explicit human decision, not gate 06 alone.
+- **`05`** — re-scoped: "chart install alongside CR creation"; implements `HelmProvisioner`; does not remove `OperatorProvisioner`.
+- **`06`** — re-scoped: comparison gate — same suite, same commit, under both provisioners, results compared directly.
+- **`07`** — re-scoped: DEFERRED — trigger is an explicit human decision, not gate 06 alone.

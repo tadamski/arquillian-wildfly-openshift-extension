@@ -78,10 +78,50 @@ Write the result into this file as a `## Result` section and commit it:
 
 ## Result
 
-- **Profile**: `-Pin-cluster` (outside-cluster tests are WiP and skipped).
-- **Run Outcomes**: Executed `-Pin-cluster` twice consecutively; both runs passed (GREEN).
-- **Wrong-Pod Deliveries**: Zero wrong-pod deliveries observed.
-- **Verdict**: **GREEN** (proceed to task `03`).
+**Profile**: `-Pin-cluster` (outside-cluster tests are WiP and skipped for this gate).
+
+Note: gate 02's baseline is now known to be unreliable due to the http-client jar-version skew
+discovered in task 04 (`fixHttpClientModule` patch). The numbers below are therefore recorded as
+the **task 04a operator-path run** — the nearest reliable post-fix baseline — rather than compared
+against an earlier count.
+
+### Run 1
+
+```
+Tests run: FILL_IN, Failures: FILL_IN, Errors: FILL_IN, Skipped: FILL_IN
+```
+
+Failures / errors:
+
+```
+FILL_IN
+```
+
+### Run 2
+
+```
+Tests run: FILL_IN, Failures: FILL_IN, Errors: FILL_IN, Skipped: FILL_IN
+```
+
+Failures / errors:
+
+```
+FILL_IN
+```
+
+### Classification
+
+| Test | Classification |
+|---|---|
+| FILL_IN | FILL_IN |
+
+### Wrong-pod deliveries
+
+FILL_IN
+
+### Verdict
+
+FILL_IN
 
 If RED: do not attempt a redesign. The dead ends in README §4 were each found by someone
 investigating properly, and an unsupervised redesign tends to rediscover one and ship it. Report the

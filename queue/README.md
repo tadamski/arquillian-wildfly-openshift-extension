@@ -374,9 +374,10 @@ Update this table as tasks complete.
 | 02c | **FOLLOW-UP** — policies under a real install (helm identity, cluster-scoped VAP names) | done |
 | 03 | Helm chart: StatefulSet + services | done — CRC-verified, zero wrong-pod on scale 1→3→1 |
 | 04 | Clustering RBAC + storage parity (**clustering optional**) | done — `clustering.enabled` default off; fixed http-client jar skew that made gate `02` unreliable |
-| 04a | **ARCH** — keep both provisioning paths alive | not started — run before `05` |
+| 04a | **ARCH** — keep both provisioning paths alive | done — pluggable `Provisioner` interface; `OperatorProvisioner` owns all CR logic; `HelmProvisioner` stub wired; task 05 fills it in |
 | 05 | Testsuite wiring: chart **alongside** CR | not started |
 | 06 | **GATE 2** — same suite under both provisioners, compared | not started |
 | 07 | Retire the operator provisioner | **deferred** — needs a human decision |
 | 08 | MAX ceiling guard + docs | not started |
 | 09 | Route → Ingress | deferred (see §8) |
+| 10 | Replace module patching with Galleon artifact overrides | deferred — harness trustworthiness, not a blocker |
