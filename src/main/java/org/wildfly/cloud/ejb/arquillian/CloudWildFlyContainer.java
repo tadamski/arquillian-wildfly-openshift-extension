@@ -1075,12 +1075,19 @@ public class CloudWildFlyContainer implements DeployableContainer<WildFlyOpenShi
         cmd[0] = "helm";
         System.arraycopy(args, 0, cmd, 1, args.length);
         try {
-            ProcessBuilder pb = new ProcessBuilder(cmd);
-            pb.inheritIO();
+            // Capture output rather than inheritIO: a bare "helm exited 1" is undiagnosable, and
+            // these failures are intermittent, so the one run that reproduces has to carry the
+            // reason with it.
+            ProcessBuilder pb = new ProcessBuilder(cmd).redirectErrorStream(true);
             Process p = pb.start();
+            String output = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
             int exit = p.waitFor();
+            if (!output.isBlank()) {
+                log.info("helm " + String.join(" ", args) + "\n" + output.strip());
+            }
             if (exit != 0) {
-                throw new RuntimeException("helm exited " + exit);
+                throw new RuntimeException("helm exited " + exit + " for: helm "
+                        + String.join(" ", args) + "\n" + output.strip());
             }
         } catch (IOException | InterruptedException e) {
             throw new RuntimeException("helm invocation failed: " + e.getMessage(), e);
