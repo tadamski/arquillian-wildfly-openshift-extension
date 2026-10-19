@@ -60,3 +60,77 @@ silently drop the field.
 
 Diff summary, the `deactivateTransactionRecovery` conclusion, and evidence that two consecutive runs
 leave no residue.
+
+---
+
+## Result
+
+### Diff summary
+
+| File | Change |
+|---|---|
+| `HelmProvisioner.java` | Stub replaced. `helm upgrade --install <name> helm/wildfly-app -f target/<name>-helm-values.yaml`; Route creation; pod-Ready + UID tracking (same contract as `OperatorProvisioner`); scale-down via `helm upgrade --reuse-values --set deploy.replicas=0`; teardown = `helm uninstall` + Route + PVC delete; `cleanup()` removes everything the JVM installed. |
+| `Provisioner.java` | Two defaulted hooks: `managesProxy()` (default `false`) and `cleanup(OpenShiftClient)` (default no-op). Operator path inherits both defaults, so its behaviour is unchanged. |
+| `CloudWildFlyContainer.java` | `runHelm` made `static` package-private and returns output (shared with `HelmProvisioner`); `deployProxy` skipped only when `provisioner.managesProxy()`; `stop()` calls `provisioner.cleanup`; `HelmProvisioner(yaml)` wiring. `waitForProxyReady` / `waitForProxyDataPath` untouched. |
+| `helm/wildfly-app` | `deploy.configMaps` (CR parity `spec.configMaps`, mounted at `/etc/configmaps/<name>`). Needed for hollow-image archive delivery; absent from the chart before this task. |
+| `src/test/java/**` | **No changes** (`git diff --stat -- 'src/test/java/**'` empty). |
+
+### Decisions that were not in the task text
+
+- **Route.** The chart renders none; the operator did. `HelmProvisioner.ensureRoute` creates `<name>-route` → `<name>-proxy` (app Service for `client`), with the 300s timeout annotation and the `wildfly.org/deployment` label the proxy chart's route VAP keys on.
+- **Proxy.** The chart bundles the proxy sub-chart, so the release owns `<name>-proxy`. The container's standalone `deployProxy` is skipped under Helm (otherwise two releases would own one Service). `proxy.enabled=false` for `client`, as before.
+- **`clustering.enabled = replicas > 1`**, not unconditional `true` as task 04's note suggested. This is the operator's gate. Single-replica servers have no jgroups subsystem and the chart's KUBE_PING boot script fails loudly there.
+- **`podManagementPolicy: Parallel`**, matching the operator's StatefulSets (chart default is `OrderedReady`).
+- **Image** resolved to the ImageStream digest, standing in for the operator's image-trigger annotation, so a rebuilt image rolls the StatefulSet.
+- **Stale sub-chart tgz.** `helm/wildfly-app/charts/*.tgz` is git-ignored and was observed to differ from `helm/wildfly-strict-proxy` (it still had `inter 2s`). The provisioner runs `helm dependency build --skip-refresh` once per JVM so the proxy under test is the one in the tree.
+- **JAVA_OPTS_APPEND** descriptor values are folded into `deploy.javaOptsAppend`; a separate env entry would shadow the chart's `-Djboss.node.name=$(POD_NAME)`.
+
+### `deactivateTransactionRecovery` — conclusion
+
+The field is **forwarded, not dropped**, to `deploy.deactivateTransactionRecovery`. Operator source
+(`controllers/transaction_recovery.go:311`, `statefulsets/statefulset.go:165`) shows it did two things:
+
+1. **Skip the operator's scale-down transaction recovery**, so a pod holding an intentionally
+   unrecoverable XA branch (`JpaCrashRecoveryTestCase`, `FileStoreRecoveryLimitationTestCase`)
+   could still be scaled down. **Moot under Helm:** nothing performs scale-down recovery without
+   the operator, so a scale to 0 is never held. No chart knob is needed for this.
+2. **Omit `-Djboss.tx.node.id=$(POD_NAME)`.** The chart already reproduces this from the same value
+   (`_statefulset.tpl`), so forwarding preserves it.
+
+Caveat: the chart also sets `RECOVER=false` for this value. I found no reader of that variable in
+the server image (`run`, `run-utils.sh`, `standalone.xml`) or the operator. It is inert and is a
+candidate for removal from the chart — left alone here as out of scope.
+
+Consequence for gate 06: under Helm, a deployment with unrecoverable XA branches is *not* drained
+by anything on scale-down. That is the intended end state (scale-down recovery is owned by the
+transaction team), but it means those two tests exercise less than under the operator.
+
+### Evidence
+
+All runs on CRC, namespace `wildfly-testsuite`, operator scaled to 0 and all CRs deleted first.
+
+- `mvn -o test-compile` — green. Only pre-existing deprecation warnings plus the same `createOrReplace`
+  deprecation the operator path already had.
+- **No CR created.** Mid-run: `oc get wildflyserver` → `No resources found`. StatefulSets, Services
+  carry `managed-by: Helm`; no `ownerReferences`. Routes: `service-route → service-proxy`,
+  `client-route → client`.
+- **node identity.** `service-0` / `service-1`: `JAVA_OPTS_APPEND=-Djboss.node.name=service-N -Djboss.tx.node.id=service-N …`.
+- **Readiness gating unchanged and passing:** log shows `Proxy ready — backend data path confirmed
+  routable` and `Client-0 → service-proxy data path confirmed (HTTP 401)`.
+- **In-cluster** `StatefulInvocationTestCase`: 1/1, run twice consecutively.
+- **Outside-cluster** `StatelessInvocationTestCase` (`-Poutside-cluster`): 2/2 via `service-route`.
+- **No residue.** After each run, `oc get wildflyserver,sts,pods,pvc,route,deploy,cm` and
+  `helm list` showed nothing belonging to the suite (only `postgres` and the operator remain). Verified after
+  run 1, after run 2 (consecutive), and after the outside-cluster run.
+- **Operator path unchanged:** `-Pprovisioner-operator` `StatefulInvocationTestCase` 1/1 (a second
+  matching class also passed 1/1), creating `WildFlyServer` CRs `client` and `service` as before.
+
+### Not done / limits
+
+- Only the tests above were run, not the full suite — that is gate `06`.
+- Recovery tests were not run under Helm, so (1) above is reasoning from source, not observation.
+- `Provisioner.cleanup` removes everything under Helm at end of JVM, whereas the operator path
+  leaves scaled-to-zero deployments in place. The two paths therefore differ in inter-run state by
+  design; a full-suite Helm run will redeploy every image each time, so it will be slower.
+- All Helm runs were done with the operator scaled to 0. A Helm run with the operator running (and
+  no CRs) was not tested; the operator only reconciles `WildFlyServer` CRs, so it should be inert, but that is unverified.

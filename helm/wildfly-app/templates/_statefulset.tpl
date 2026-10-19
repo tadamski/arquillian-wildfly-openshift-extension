@@ -151,7 +151,7 @@ spec:
           envFrom:
             {{- tpl (toYaml .Values.deploy.envFrom) . | nindent 12 }}
           {{- end }}
-          {{- if or .Values.deploy.storage.enabled .Values.clustering.enabled }}
+          {{- if or .Values.deploy.storage.enabled .Values.clustering.enabled .Values.deploy.configMaps }}
           volumeMounts:
             {{- if .Values.deploy.storage.enabled }}
             - name: {{ include "wildfly-app.storageClaimName" . }}
@@ -162,12 +162,25 @@ spec:
               mountPath: /etc/wildfly-clustering
               readOnly: true
             {{- end }}
+            {{- /* CR parity: spec.configMaps -> /etc/configmaps/<name> */}}
+            {{- range .Values.deploy.configMaps }}
+            - name: configmap-{{ . }}
+              mountPath: /etc/configmaps/{{ . }}
+              readOnly: true
+            {{- end }}
           {{- end }}
-      {{- if .Values.clustering.enabled }}
+      {{- if or .Values.clustering.enabled .Values.deploy.configMaps }}
       volumes:
+        {{- if .Values.clustering.enabled }}
         - name: clustering-cli
           configMap:
             name: {{ include "wildfly-app.fullname" . }}-clustering-cli
+        {{- end }}
+        {{- range .Values.deploy.configMaps }}
+        - name: configmap-{{ . }}
+          configMap:
+            name: {{ . }}
+        {{- end }}
       {{- end }}
   {{- if .Values.deploy.storage.enabled }}
   # ---------------------------------------------------------------------------

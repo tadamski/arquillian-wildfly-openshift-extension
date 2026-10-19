@@ -44,6 +44,11 @@ deploy:
 
   envFrom: []
 
+  # CR parity: spec.configMaps.  Each named ConfigMap (which must already exist
+  # in the release namespace) is mounted read-only at /etc/configmaps/<name>.
+  configMaps: []
+  # - my-configmap
+
   # JVM options appended after -Djboss.node.name=$(POD_NAME).
   # Do NOT add -Djboss.node.name= here; the chart injects it unconditionally.
   javaOptsAppend: ""

@@ -42,6 +42,7 @@ import org.eclipse.aether.repository.LocalRepositoryManager;
 import org.eclipse.aether.repository.NoLocalRepositoryManagerException;
 import org.jboss.arquillian.container.spi.client.container.DeployableContainer;
 import org.jboss.arquillian.container.spi.client.container.DeploymentException;
+import org.jboss.arquillian.container.spi.client.container.LifecycleException;
 import org.jboss.arquillian.container.spi.client.protocol.ProtocolDescription;
 import org.jboss.arquillian.container.spi.client.protocol.metadata.ProtocolMetaData;
 import org.jboss.galleon.ProvisioningException;
@@ -125,8 +126,8 @@ public class CloudWildFlyContainer implements DeployableContainer<WildFlyOpenShi
     private Provisioner createProvisioner() {
         String name = System.getProperty("wildfly.provisioner", "operator");
         if ("helm".equalsIgnoreCase(name)) {
-            log.info("Using HelmProvisioner (task 05 stub — will throw if invoked before implementation)");
-            return new HelmProvisioner();
+            log.info("Using HelmProvisioner (no WildFlyServer CR, no operator involvement)");
+            return new HelmProvisioner(yaml);
         }
         log.info("Using OperatorProvisioner (default)");
         return new OperatorProvisioner(yaml, dockerClientConfig.getRegistryUrl(), this::undeployProxy);
@@ -814,7 +815,12 @@ public class CloudWildFlyContainer implements DeployableContainer<WildFlyOpenShi
             // Install the Helm-managed strict-routing proxy before waiting for it to be ready.
             // The operator no longer provisions the proxy (spec.proxy.enabled: false in operator-template.yaml).
             // deployProxy is idempotent: a second call for the same release name is a no-op.
-            deployProxy(deploymentName, serverDescriptor.getReplicas());
+            // A provisioner that already installed the proxy as part of its own release (Helm) must
+            // not have a second <name>-proxy release installed on top of it; readiness gating below
+            // is shared either way.
+            if (!provisioner.managesProxy()) {
+                deployProxy(deploymentName, serverDescriptor.getReplicas());
+            }
 
             try (OpenShiftClient proxyClient = new KubernetesClientBuilder().withConfig(openShiftConfig).build()
                     .adapt(OpenShiftClient.class)) {
@@ -1067,10 +1073,13 @@ public class CloudWildFlyContainer implements DeployableContainer<WildFlyOpenShi
     }
 
     /**
-     * Runs {@code helm} with the given arguments. Throws {@link RuntimeException} if helm exits
-     * non-zero or cannot be invoked.
+     * Runs {@code helm} with the given arguments and returns its combined stdout/stderr. Throws
+     * {@link RuntimeException} if helm exits non-zero or cannot be invoked.
+     * <p>
+     * Package-private and static so {@link HelmProvisioner} shares the one subprocess wrapper
+     * (and its failure diagnostics) rather than growing a second copy.
      */
-    private void runHelm(String... args) {
+    static String runHelm(String... args) {
         String[] cmd = new String[args.length + 1];
         cmd[0] = "helm";
         System.arraycopy(args, 0, cmd, 1, args.length);
@@ -1089,6 +1098,7 @@ public class CloudWildFlyContainer implements DeployableContainer<WildFlyOpenShi
                 throw new RuntimeException("helm exited " + exit + " for: helm "
                         + String.join(" ", args) + "\n" + output.strip());
             }
+            return output.strip();
         } catch (IOException | InterruptedException e) {
             throw new RuntimeException("helm invocation failed: " + e.getMessage(), e);
         }
@@ -1302,6 +1312,19 @@ public class CloudWildFlyContainer implements DeployableContainer<WildFlyOpenShi
         client.rbac().roleBindings().inNamespace(OPENSHIFT_NAMESPACE).createOrReplace(binding);
         log.info("Created RBAC role and binding for pod management in namespace " + OPENSHIFT_NAMESPACE);
         rbacConfigured = true;
+    }
+
+    @Override
+    public void stop() throws LifecycleException {
+        // No-op for the operator provisioner (its default cleanup does nothing). The Helm
+        // provisioner removes every release, PVC and Route it created so consecutive runs start
+        // from a clean namespace.
+        try (OpenShiftClient client = new KubernetesClientBuilder().withConfig(openShiftConfig).build()
+                .adapt(OpenShiftClient.class)) {
+            provisioner.cleanup(client);
+        } catch (Exception e) {
+            log.warning("Provisioner cleanup failed: " + e.getMessage());
+        }
     }
 
     @Override

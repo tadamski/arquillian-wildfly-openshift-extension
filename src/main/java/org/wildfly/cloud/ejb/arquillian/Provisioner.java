@@ -35,7 +35,7 @@ import org.wildfly.cloud.ejb.arquillian.api.WildFlyServerDescriptor;
  * The active implementation is chosen by the system property {@code wildfly.provisioner}:
  * <ul>
  *   <li>{@code operator} (default) — {@link OperatorProvisioner}</li>
- *   <li>{@code helm} — {@link HelmProvisioner} (task 05 fills this in)</li>
+ *   <li>{@code helm} — {@link HelmProvisioner}</li>
  * </ul>
  * Maven profiles {@code provisioner-operator} and {@code provisioner-helm} set this property so
  * callers can write {@code mvn test -Pprovisioner-helm} instead of spelling out {@code -D}.
@@ -83,4 +83,28 @@ public interface Provisioner {
      * @param replicas       current replica count (needed to await pod termination)
      */
     void scaleDownDeployment(OpenShiftClient client, String deploymentName, int replicas);
+
+    /**
+     * Whether this provisioner already installs the strict-routing proxy as part of
+     * {@link #deployServer}. When {@code true}, {@link CloudWildFlyContainer} skips its own
+     * standalone proxy install (installing both would collide on the {@code <name>-proxy} Service)
+     * but still runs the shared readiness gating.
+     * <p>
+     * Default {@code false}: the operator path leaves the proxy to the container.
+     */
+    default boolean managesProxy() {
+        return false;
+    }
+
+    /**
+     * Called once when the container stops (end of the Arquillian suite in this JVM). Remove
+     * everything this provisioner created so a run leaves nothing behind.
+     * <p>
+     * Default is a no-op: the operator path deliberately leaves scaled-down deployments in place
+     * between runs and its behaviour must not change.
+     *
+     * @param client an OpenShift client authenticated to the test namespace
+     */
+    default void cleanup(OpenShiftClient client) {
+    }
 }
