@@ -126,3 +126,40 @@ FILL_IN
 If RED: do not attempt a redesign. The dead ends in README §4 were each found by someone
 investigating properly, and an unsupervised redesign tends to rediscover one and ship it. Report the
 finding and stop.
+
+---
+
+## Result — post-harness-fix (2026-10-19)
+
+**The GREEN above is superseded.** It was recorded before the five harness defects in README §5c
+were found. In particular, three cached `server-*` images existed — one with mixed http-client jar
+versions producing a server that booted and 404'd — so results depended on which image a deployment
+happened to draw. That GREEN was luck, not evidence, and it never carried the baseline counts the
+Report section asks for.
+
+Post-fix full `-Pin-cluster` run on the operator path:
+
+- **Tests run: 11, Failures: 0, Errors: 1**
+- The single error: `JdbcTxStoreRecoveryTestCase » Deployment helm exited 1`
+- That class passes **5/5 when run alone**, so the error is an intermittent failure of the proxy
+  Helm install, not of the test.
+
+### Open: the executed-test count
+
+README §6 states an expected in-cluster count of **60**; this run reports **11**. The discrepancy is
+unexplained and must be resolved before gate `06`, which is specified as a comparison against this
+baseline. Either the 60 figure is stale, or the run was narrower than intended. **Do not treat 11 as
+the agreed baseline until this is settled.**
+
+### Known flake: `helm exited 1`
+
+Intermittent, only in full runs, never in isolation. Most likely a Helm release left in
+`pending-upgrade` by an interrupted run — `helm upgrade --install` refuses with exit 1 while another
+operation is marked in progress, and releases now persist between classes (README §5c defect 5 fix).
+`helm list -n wildfly-testsuite` shows the status; a rollback or one-off uninstall clears it.
+
+`runHelm` now logs the command and helm's own output on failure (commit `21c9b2b`), so the next
+occurrence will carry its reason. Until then the cause is a hypothesis.
+
+**This flake is on the operator path and predates the Helm provisioner.** Record it as such: during
+gate `06` a `helm exited 1` will otherwise look like evidence against the Helm provisioner.

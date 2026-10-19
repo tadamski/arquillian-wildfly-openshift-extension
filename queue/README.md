@@ -250,6 +250,38 @@ The two workstreams are **independent**, so they can proceed in parallel:
   request for timeline**, so we can plan around their landing date. Nothing in Phase B needs to
   change when it arrives — it removes the per-pod-store limitation above.
 
+## 5c. Harness defects found and fixed (read before trusting any earlier gate result)
+
+Five defects in the testsuite harness were found between 2026-10-17 and 2026-10-19, each hidden
+behind the one before it. **All were on the operator path and all predate this queue** — none was
+introduced by the migration. They matter because they made earlier results unreliable, and because
+task `05` rewrites the same provisioning code.
+
+| # | Defect | Effect |
+|---|---|---|
+| 1 | `fixHttpClientModule` replaced only the `common` jar, leaving `naming`/`ejb`/`transaction` at 2.1.5 | naming module failed to install, `/wildfly-services/naming` unregistered, lookups 404 from a server that booted and looked healthy |
+| 2 | `waitForDeploymentScanner` used `test -f <archive>.deployed` | a stale marker from the previous test class satisfied it instantly, so the harness "confirmed" a deployment that had not happened and the scanner then redeployed mid-test |
+| 3 | a `client.war` wait inside `deployArquillianTestExecutor` | could never succeed: 30 s timeout per pod per class, and the throw aborted the replicas loop so `service-1` never received the executor WAR |
+| 4 | `upload()`'s return value discarded | a failed upload was silent — the archive never appeared and the caller spun to its deadline |
+| 5 | `helm uninstall` of the proxy on scale-down | every run got a new proxy ClusterIP while the client pod survived; wildfly-http-client caches a connection pool per URI, so it dialled the dead address — a 130 s TCP connect timeout, the originally reported hang |
+
+The correct deployment-confirmation invariant, established by inspecting a live pod: WildFly stamps
+`<archive>.deployed` with the **archive's own mtime**, not wall-clock time. So "deployed" means
+`mtime(marker) >= mtime(archive)`. Comparing the marker against a pre-upload baseline cannot work —
+`stat -c %Y` truncates to whole seconds and an upload scanned inside the same second shows no change.
+
+**Consequence for gate `02`.** Three cached `server-*` images existed, one carrying defect 1 and two
+clean, so a deployment's outcome depended on which image it drew. **Gate `02` passed by luck, not by
+evidence.** Treat its GREEN as unverified until a post-fix baseline is written into its `## Result`.
+
+**Two lessons worth keeping:**
+
+- A passing negative check proves less than it looks. Several of these satisfied their own
+  assertions for the wrong reason — a stale marker, a swallowed exception, an ignored return value.
+  Assert the *positive* path, not merely the absence of failure.
+- `TestExecutorDeployer` catches `Throwable` and logs a WARNING. That is how defects 3 and 4 stayed
+  invisible. Whether it should be fatal is an open decision.
+
 ## 6. The gates
 
 The primary gate validation command is:

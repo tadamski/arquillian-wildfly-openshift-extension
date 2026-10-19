@@ -46,3 +46,24 @@ intent plus the occasional flagged code smell.
     intentional and machine-independent. Behaviour-preserving; do NOT bundle with the comment task
     unless we agree to it.
 - **Status:** open
+
+---
+
+## `CrossServiceTransactionTestCase` — warm-up and retry scaffolding may now be dead weight
+
+- **Where:** `src/test/java/.../incluster/transaction/CrossServiceTransactionTestCase.java`
+  — `warmUpBackendProxy()` (polls the backend proxy for up to 30 s) and `lookupBackendWithRetry()`
+  (3 attempts, 5 s apart).
+- **Doubt:** this scaffolding looks like it was added to paper over harness defect 5 in
+  `queue/README.md` §5c — `helm uninstall` of the proxy on scale-down gave each run a fresh
+  ClusterIP, while the long-lived client pod kept a cached connection pool pointed at the old one.
+  That produced exactly the symptom the retries absorb: the proxy is reachable by a *fresh* HTTP
+  connection (the warm-up succeeds, HTTP 401) while the EJB lookup times out at TCP level.
+- **Why it matters:** with the root cause fixed, up to 45 s per test method of defensive waiting is
+  now masking the signal. If the underlying problem ever recurs, this scaffolding hides it.
+- **Suggested action:** after a few clean full runs, remove the warm-up and the retry loop and
+  confirm the class still passes 5/5. If it does not, that is itself a finding — something else is
+  still unstable and we want to see it.
+- **Do not bundle** with unrelated test edits; this is a deliberate removal of a workaround and
+  should be its own change so it can be reverted cleanly.
+- **Status:** open — do not action until gate `06`; it is not blocking.
