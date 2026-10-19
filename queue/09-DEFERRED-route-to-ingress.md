@@ -43,3 +43,32 @@ Someone asks the cloud team, in these words:
 - Assume annotation parity across ingress controllers. Timeout handling in particular differs, and
   a too-short ingress timeout will sever long-running transactions in a way that looks like a proxy
   bug.
+
+---
+
+## Scope widened by task `05` (2026-10-19)
+
+This task was originally "replace the OpenShift `Route` with a portable `Ingress`". After task
+`05` it also owns a hole that did not exist before.
+
+**The `wildfly-app` chart renders no ingress of any kind** — no Route, no Ingress. The operator
+created `<name>-route`; the chart does not. The conformance suite compensates in Java
+(`HelmProvisioner.ensureRoute`), which keeps the harness working and leaves **customers with no
+external access at all** when they install the chart.
+
+So the chart is not yet a replacement for the operator from a customer's point of view, even
+though the testsuite passes. That gap has no owner until this task is picked up.
+
+Implications for how this task is scoped when it starts:
+
+- It is no longer optional polish. Something must render external access, and it should be the
+  chart rather than the harness.
+- Render Ingress by default and Route behind an OpenShift-only flag, mirroring how `02b` handled
+  the Route VAP (`admissionPolicies.openShift`). Do not make the chart OpenShift-only.
+- Once the chart renders it, `HelmProvisioner.ensureRoute` and `deleteRoute` should be deleted —
+  the harness should not be creating cluster resources the chart owns.
+- The upstream `wildfly-charts` chart has the same Route-only limitation (task `03`, step 1), so
+  contributing Ingress support upstream covers both.
+
+Still blocked on README §8 question 1 (what "we can't have the operator on Azure" actually means),
+but note that the answer now affects a real gap rather than a hypothetical portability concern.

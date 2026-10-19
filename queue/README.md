@@ -407,8 +407,8 @@ Update this table as tasks complete.
 | 03 | Helm chart: StatefulSet + services | done — CRC-verified, zero wrong-pod on scale 1→3→1 |
 | 04 | Clustering RBAC + storage parity (**clustering optional**) | done — `clustering.enabled` default off; fixed http-client jar skew that made gate `02` unreliable |
 | 04a | **ARCH** — keep both provisioning paths alive | done — pluggable `Provisioner` interface; `OperatorProvisioner` owns all CR logic; `HelmProvisioner` stub wired; deployment scanner fixed (`uploadToPod` + archive-vs-marker mtime invariant + proxy Service preserved on scale-down); `CrossServiceTransactionTestCase` × 5 green |
-| 05 | Testsuite wiring: chart **alongside** CR | not started |
-| 06 | **GATE 2** — same suite under both provisioners, compared | not started |
+| 05 | Testsuite wiring: chart **alongside** CR | done (`d485068`) — `HelmProvisioner` installs the chart, no CR; smoke-verified only (1 in-cluster + 1 outside-cluster class). Chart renders **no Route** — created in Java, see `09` |
+| 06 | **GATE 2** — same suite under both provisioners, compared | **not started — now carries all remaining risk** |
 | 07 | Retire the operator provisioner | **deferred** — needs a human decision |
 | 08 | MAX ceiling guard + docs | not started |
 | 09 | Route → Ingress | deferred (see §8) |

@@ -134,3 +134,53 @@ All runs on CRC, namespace `wildfly-testsuite`, operator scaled to 0 and all CRs
   design; a full-suite Helm run will redeploy every image each time, so it will be slower.
 - All Helm runs were done with the operator scaled to 0. A Helm run with the operator running (and
   no CRs) was not tested; the operator only reconciles `WildFlyServer` CRs, so it should be inert, but that is unverified.
+
+---
+
+## Architect review of the Result (2026-10-19)
+
+Accepted. `deactivateTransactionRecovery` was answered explicitly rather than dropped, and the
+parity decisions are documented in `HelmProvisioner`'s javadoc with reasons checked against what
+the operator actually produced. Two points for the record, one carried forward as a gap.
+
+### Accepted after challenge: `clustering.enabled = replicas > 1`
+
+Task `04` deliberately replaced exactly this condition in the chart with an explicit flag, so
+re-deriving it here looked like a regression. It is not: single-replica descriptors do not get the
+`ejb-dist-cache` layer, and the chart's KUBE_PING boot script fails loudly on a server with no
+jgroups subsystem. The chart keeps its explicit flag (correct for customers); the harness sets it
+from replica count to match the operator (correct for parity). Both are right.
+
+**Latent coupling to watch:** `replicas > 1` is a *proxy* for "this descriptor has a jgroups
+subsystem". They coincide today only because the descriptors asking for more than one replica are
+the ones carrying the layer. A 2-replica descriptor without it would break — loudly, which is safe,
+but deriving the flag from the descriptor's layers would be sturdier than from the replica count.
+
+### Carried forward as a gap: the chart renders no Route
+
+`HelmProvisioner.ensureRoute` creates `<name>-route` in Java because the chart renders nothing.
+That is fine for the harness and wrong for customers: installing the chart today yields **no
+external access of any kind**. The operator provided this; the chart does not, and task `09`
+(Route → Ingress) is deferred pending the Azure question — so the gap currently has no owner.
+Recorded in `09`.
+
+### Smaller items
+
+- **`RECOVER=false` is reported inert** on the strength of "I found no reader". That is weak
+  evidence. Either confirm with a grep across the image's launch scripts, or drop the setting — a
+  value nobody reads will mislead someone later.
+- **Operator-running + Helm provisioner is untested.** Every Helm run had the operator scaled to 0.
+  It should be fine (no CR to reconcile), but the dual-path design in `04a` claims the two coexist,
+  so gate `06` should demonstrate it rather than assume it.
+- **The per-JVM sub-chart rebuild is a deliberate workaround**, not redundant work: the packaged
+  `helm/wildfly-app/charts/*.tgz` goes stale whenever the proxy chart changes, and a stale copy
+  silently shipped the old `inter 2s`. Do not "optimise" it away without replacing it with
+  something that refreshes the dependency.
+
+### Verification status
+
+One in-cluster class and one outside-cluster class, each passing twice. That is a smoke test, not
+evidence of conformance — correctly so, since the full run is gate `06`. The consequence is that
+**`06` now carries all the remaining risk** for Phase B, and it cannot start until the executed-test
+count discrepancy in task `02`'s Result (README §6 says 60, the last run reported 11) is resolved.
+A comparison gate needs an agreed denominator.
