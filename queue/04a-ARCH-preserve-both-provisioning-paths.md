@@ -155,3 +155,46 @@ See task `02` Result for counts and failure classification.
 - **`05`** — re-scoped: "chart install alongside CR creation"; implements `HelmProvisioner`; does not remove `OperatorProvisioner`.
 - **`06`** — re-scoped: comparison gate — same suite, same commit, under both provisioners, results compared directly.
 - **`07`** — re-scoped: DEFERRED — trigger is an explicit human decision, not gate 06 alone.
+
+---
+
+### Deployment scanner fix (follow-on work completed during this task)
+
+During the operator-path conformance run, `CrossServiceTransactionTestCase` hung with a
+130-second EJB reconnect backoff on every test method. Root cause and fix:
+
+**Root cause — stale `.deployed` marker false-positive**
+
+`waitForDeploymentScanner` used `test -f <archive>.deployed`. WildFly's deployment scanner
+stamps the marker with the *archive's own mtime*, not the time deployment finished. A stale
+marker from the previous test class was already on disk; the harness returned "confirmed",
+and the scanner processed the real upload ~1 s later mid-test, destroying the XNIO connection
+pool.
+
+First fix attempt (`f4e303b`) compared marker mtime against a baseline captured before upload.
+That also fails: `stat -c %Y` truncates to whole seconds. An upload scanned within the same
+wall-clock second produces no observable mtime change, so the wait spins to its deadline and
+throws `DeploymentException` on every fast-cluster class transition.
+
+**Final fix (`122233d`)**
+
+The correct invariant is what the scanner actually maintains:
+```
+.deployed mtime >= archive mtime
+```
+
+Three changes in `CloudWildFlyContainer`:
+
+| Change | Why |
+|---|---|
+| `uploadToPod()` extracted | Fabric8 `file().upload()` can return `true` having copied nothing (exec channel not ready on a freshly-created pod); verifies file presence, retries 3×/2 s back-off, throws `DeploymentException` if file never lands |
+| `waitForDeploymentScanner(…, long timeoutMillis)` | Reads `archiveMtime`, `failedMtime`, `deployedMtime` each iteration; returns when `deployedMtime >= archiveMtime`; throws immediately on `.failed`; timeout is 60 s (running pod) / 180 s (fresh pod) |
+| `deactivateTransactionRecovery` / scale-down no longer calls `undeployProxy` | `helm uninstall` deleted the proxy Service, giving it a new ClusterIP on next install; `wildfly-http-client` cached the old URI for the JVM lifetime → TCP connect timeout; `helm upgrade --install` is idempotent, leaving the release in place satisfies "preserving Services" |
+
+`src/test/java/**` untouched throughout.
+
+**Validation**
+
+- `CrossServiceTransactionTestCase` × 5 — all green, no 130-second backoff
+- `JdbcTxStoreRecoveryTestCase` × 5 — all green (also verified after a transient full-suite failure)
+- `git diff --stat -- 'src/test/java/**'` — empty
