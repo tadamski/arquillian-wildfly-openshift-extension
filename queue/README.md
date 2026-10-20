@@ -292,7 +292,16 @@ mvn clean test -Pin-cluster
 
 *(Note: Outside-cluster tests `-Poutside-cluster` are currently work-in-progress (WiP) and are not checked for the gates.)*
 
-Expected executed-test count for in-cluster: **`-Pin-cluster` = 60**.
+Expected executed-test count for in-cluster: **`-Pin-cluster` = 106**, measured 2026-10-20.
+
+⚠️ **The profile runs two surefire executions — 93 tests, then 13.** Maven prints a separate
+`Tests run:` summary for each, so the final block on screen is *not* the total. An earlier figure of
+"60" here was stale, and "11" was recorded in task `02` by reading one execution's block as the
+whole run. Sum both blocks:
+
+```bash
+grep -E "^\[INFO\] Tests run:|^\[ERROR\] Tests run:" <logfile> | grep -v "in org"
+```
 
 > **Record your own baseline before changing anything.** Run the in-cluster profile on the current
 > operator-provisioned setup and write the numbers and the failure list into the task's report. The
@@ -318,6 +327,25 @@ Watch these specifically:
   - *Per-pod file/PVC store* — `FileStoreRecoveryLimitationTestCase` (a negative test: passing means
     the orphaned store is **not** cross-pod recovered), `TxRecoveryTestCase`. Here recovery is
     pod-local and the exact pod matters.
+
+### Known-unstable, as of gate `06` (2026-10-20)
+
+Do not spend a run chasing these; they are recorded so a red line can be classified in seconds.
+
+- **`ObfuscatedRouteTestCase` (3 tests) and `RollingRestartTestCase`** — failed in one operator full
+  run and passed in the other, on identical code, and passed under Helm every time. Flaky on the
+  **operator** path. A test that passes one run and fails the next on the same commit is flaky by
+  definition; treat a single occurrence as noise.
+- **`TransactionAffinityStatefulTestCase.testTxDoesNotFailover` under the Helm provisioner** —
+  fails **only** in a full suite run (0/3), passes in isolation (5/5) *and* in isolation against
+  the dirty cluster a full run leaves behind. So it is in-JVM state, not cluster state. It fails
+  **safe**: HTTP 504 from the `client-0` test executor — a timeout, not an observed failover, so no
+  wrong-pod delivery. Suspected to be the same accumulation of per-URI `HttpTargetContext`
+  connection pools in the long-lived client JVM as §5c defect 5, but **unconfirmed**. Full analysis
+  in task `06`'s Result.
+- **`helm exited 1`** during proxy install — intermittent, full runs only, on the **operator** path
+  (task `02` Result). Probably a release left in `pending-upgrade` by an interrupted run.
+  `runHelm` now logs helm's own output (`21c9b2b`), so the next occurrence will say why.
 
 ---
 
@@ -408,10 +436,10 @@ Update this table as tasks complete.
 | 04 | Clustering RBAC + storage parity (**clustering optional**) | done — `clustering.enabled` default off; fixed http-client jar skew that made gate `02` unreliable |
 | 04a | **ARCH** — keep both provisioning paths alive | done — pluggable `Provisioner` interface; `OperatorProvisioner` owns all CR logic; `HelmProvisioner` stub wired; deployment scanner fixed (`uploadToPod` + archive-vs-marker mtime invariant + proxy Service preserved on scale-down); `CrossServiceTransactionTestCase` × 5 green |
 | 05 | Testsuite wiring: chart **alongside** CR | done (`d485068`) — `HelmProvisioner` installs the chart, no CR; smoke-verified only (1 in-cluster + 1 outside-cluster class). Chart renders **no Route** — created in Java, see `09` |
-| 06 | **GATE 2** — same suite under both provisioners, compared | **not started — now carries all remaining risk** |
+| 06 | **GATE 2** — same suite under both provisioners, compared | **GREEN on the substance** — 105/106 under Helm; no Helm-specific conformance failure. Scale 2→4→2 and operator-coexistence checks still outstanding |
 | 07 | Retire the operator provisioner | **deferred** — needs a human decision |
 | 08 | MAX ceiling guard + docs | not started |
 | 09 | Route → Ingress | deferred (see §8) |
 | 10 | Replace module patching with Galleon artifact overrides | deferred — harness trustworthiness, not a blocker |
 | 11 | **INVESTIGATE** — `SuspendResumeTestCase` flakiness | done — caused by `inter 2s`; shipped config reverted to `inter 1s` |
-| 12 | **FIX** — provisioner-agnostic scaling in tests | done |
+| 12 | **FIX** — provisioner-agnostic scaling in tests | done (`1cfe9f1`) — CR first, StatefulSet on 404. Two stale `CR-only` comments still to correct |

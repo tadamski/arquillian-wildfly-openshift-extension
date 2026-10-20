@@ -72,10 +72,11 @@ public class DnrCleanupTestCase extends InClusterEjbAbstractTestCase {
         assertTrue("Expected 2 pods before scale-down, got: " + uniqueBefore,
                 uniqueBefore.size() >= 2);
 
-        // CR-ONLY scaling: the operator owns the StatefulSet. Patching the STS
-        // directly races the CR update and makes the operator revert the change
-        // (scale back up), deadlocking the transition. Scale only the WildFlyServer
-        // CR and let the operator drive the StatefulSet.
+        // Scale through whatever owns the pods. scaleDeployment tries the WildFlyServer
+        // CR first and only falls back to the StatefulSet on HTTP 404 (no CR, i.e. the
+        // Helm provisioner). The order is load-bearing: when the operator is running it
+        // owns the StatefulSet, so patching the STS directly races the CR and gets
+        // reverted (scaled back up), deadlocking the transition.
         System.out.println("Scaling service to 0 replicas");
         KubernetesHelper.scaleDeployment(Constants.OPENSHIFT_NAMESPACE, "service", 0);
         KubernetesHelper.waitForStatefulSetScaledDown(Constants.OPENSHIFT_NAMESPACE, "service", 0, 300_000);

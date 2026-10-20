@@ -94,7 +94,8 @@ public class JdbcTxStoreRecoveryTestCase {
             }
         } catch (Exception ignored) {}
         try {
-            // CR-only; the operator owns the StatefulSet.
+            // CR first, StatefulSet only when there is no CR — under the operator a direct
+            // StatefulSet patch is reconciled straight back. See KubernetesHelper#scaleDeployment.
             KubernetesHelper.scaleDeployment(NS, DEPLOYMENT, 2);
             KubernetesHelper.waitForStatefulSetReady(NS, DEPLOYMENT, 2, 300_000);
         } catch (Exception ignored) {}
