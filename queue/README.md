@@ -413,3 +413,5 @@ Update this table as tasks complete.
 | 08 | MAX ceiling guard + docs | not started |
 | 09 | Route → Ingress | deferred (see §8) |
 | 10 | Replace module patching with Galleon artifact overrides | deferred — harness trustworthiness, not a blocker |
+| 11 | **INVESTIGATE** — `SuspendResumeTestCase` flakiness | done — caused by `inter 2s`; shipped config reverted to `inter 1s` |
+| 12 | **FIX** — provisioner-agnostic scaling in tests | not started — **authorised test-code exception**, blocks gate `06` |
