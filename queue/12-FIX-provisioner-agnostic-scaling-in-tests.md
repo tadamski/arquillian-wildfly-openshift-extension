@@ -92,3 +92,29 @@ Do not paper over it. Report it with evidence and stop.
 The diff, the log lines proving each path used the mechanism it should, results on both
 provisioners, the sweep result, and — if the assertion now fails under Helm — the evidence,
 without a fix.
+
+## Result
+
+Completed.
+
+1. **Implementation:**
+   - Modified `KubernetesHelper.java`: renamed `scaleWildFlyServer` to `scaleDeployment`, updated it to attempt GET on the `WildFlyServer` CR first (`/apis/wildfly.org/v1alpha1/namespaces/%s/wildflyservers/%s`); on HTTP 404, it logs at INFO and falls back to `scaleStatefulSet`. Any non-404 error throws an exception.
+   - Fixed `scaleStatefulSet` to update `spec.replicas` using `replaceFirst("\"spec\":\\{[^}]*\\}", "\"spec\":{\"replicas\":" + replicas + "}")` so that scaling from 0 replicas (where K8s `Scale` GET returns `"spec":{}`) correctly injects `spec.replicas` instead of improperly modifying `status.replicas`.
+   - Updated the 3 call sites (`JdbcTxStoreRecoveryTestCase.java:98`, `DnrCleanupTestCase.java:80`, `DnrCleanupTestCase.java:86`) to call `KubernetesHelper.scaleDeployment`.
+   - Added clear INFO log messages detailing the scaling mechanism used (`Scaled via WildFlyServer CR` vs `No WildFlyServer CR (HTTP 404), scaling via StatefulSet` / `Scaled via StatefulSet`).
+
+2. **Codebase Sweep (`src/test/java`):**
+   - Verified all occurrences of `WildFlyServer` across `src/test/java`:
+     - 83 occurrences refer to `WildFlyServerDescriptor` (the Arquillian descriptor builder API).
+     - 2 occurrences in comments (`DnrCleanupTestCase.java:77`, `TxRecoveryTestCase.java:86`).
+     - Exactly 1 file (`KubernetesHelper.java`) references `/apis/wildfly.org/` or invokes scaling APIs. No other test file touches `/apis/wildfly.org/` or makes direct operator API assumptions.
+
+3. **Verification Results:**
+   - **Operator provisioner** (`mvn clean test -Pin-cluster -Dtest=DnrCleanupTestCase,JdbcTxStoreRecoveryTestCase`):
+     - Log: `Scaling service via WildFlyServer CR to 0 replicas` / `Scaled service via WildFlyServer CR (HTTP 200)`
+     - Log: `Scaling service via WildFlyServer CR to 2 replicas` / `Scaled service via WildFlyServer CR (HTTP 200)`
+     - Result: `Tests run: 4, Failures: 0, Errors: 0, Skipped: 0` (BUILD SUCCESS).
+   - **Helm provisioner** (`mvn clean test -Pin-cluster -Pprovisioner-helm -Dtest=DnrCleanupTestCase,JdbcTxStoreRecoveryTestCase`):
+     - Log: `No WildFlyServer CR for service (HTTP 404), scaling via StatefulSet` / `Scaled service via StatefulSet (HTTP 200)`
+     - Result: `Tests run: 4, Failures: 0, Errors: 0, Skipped: 0` (BUILD SUCCESS).
+   - `DnrCleanupTestCase`'s full cluster restart and lookup assertions ran to completion and succeeded under both provisioners.

@@ -77,13 +77,13 @@ public class DnrCleanupTestCase extends InClusterEjbAbstractTestCase {
         // (scale back up), deadlocking the transition. Scale only the WildFlyServer
         // CR and let the operator drive the StatefulSet.
         System.out.println("Scaling service to 0 replicas");
-        KubernetesHelper.scaleWildFlyServer(Constants.OPENSHIFT_NAMESPACE, "service", 0);
+        KubernetesHelper.scaleDeployment(Constants.OPENSHIFT_NAMESPACE, "service", 0);
         KubernetesHelper.waitForStatefulSetScaledDown(Constants.OPENSHIFT_NAMESPACE, "service", 0, 300_000);
 
         Thread.sleep(5000);
 
         System.out.println("Scaling service back to 2 replicas");
-        KubernetesHelper.scaleWildFlyServer(Constants.OPENSHIFT_NAMESPACE, "service", 2);
+        KubernetesHelper.scaleDeployment(Constants.OPENSHIFT_NAMESPACE, "service", 2);
         KubernetesHelper.waitForStatefulSetReady(Constants.OPENSHIFT_NAMESPACE, "service", 2, 300_000);
 
         System.out.println("Re-deploying archive via management API");

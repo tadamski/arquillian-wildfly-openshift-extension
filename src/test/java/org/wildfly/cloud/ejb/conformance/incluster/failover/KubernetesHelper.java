@@ -177,7 +177,7 @@ public class KubernetesHelper {
                 throw new RuntimeException("Failed to get scale for " + name + ": HTTP " + getConn.getResponseCode());
             }
             String scaleBody = readResponseBody(getConn);
-            scaleBody = scaleBody.replaceFirst("\"replicas\":\\d+", "\"replicas\":" + replicas);
+            scaleBody = scaleBody.replaceFirst("\"spec\":\\{[^}]*\\}", "\"spec\":{\"replicas\":" + replicas + "}");
             HttpsURLConnection putConn = openConnection("PUT", scalePath);
             putConn.setRequestProperty("Content-Type", "application/json");
             putConn.setDoOutput(true);
@@ -193,19 +193,25 @@ public class KubernetesHelper {
             if (code >= 400) {
                 throw new RuntimeException("Failed to scale " + name + ": HTTP " + code + " " + readResponseBody(putConn));
             }
-            log.info("Scale StatefulSet response: " + code);
+            log.info("Scaled " + name + " via StatefulSet (HTTP " + code + ")");
             return;
         }
     }
 
-    public static void scaleWildFlyServer(String namespace, String name, int replicas) throws Exception {
+    public static void scaleDeployment(String namespace, String name, int replicas) throws Exception {
         String path = String.format("/apis/wildfly.org/v1alpha1/namespaces/%s/wildflyservers/%s", namespace, name);
-        log.info("Scaling WildFlyServer " + name + " to " + replicas + " replicas");
         for (int attempt = 0; attempt < 3; attempt++) {
             HttpsURLConnection getConn = openConnection("GET", path);
-            if (getConn.getResponseCode() != 200) {
-                throw new RuntimeException("Failed to get WildFlyServer " + name + ": HTTP " + getConn.getResponseCode());
+            int getCode = getConn.getResponseCode();
+            if (getCode == 404) {
+                log.info("No WildFlyServer CR for " + name + " (HTTP 404), scaling via StatefulSet");
+                scaleStatefulSet(namespace, name, replicas);
+                return;
             }
+            if (getCode != 200) {
+                throw new RuntimeException("Failed to get WildFlyServer " + name + ": HTTP " + getCode);
+            }
+            log.info("Scaling " + name + " via WildFlyServer CR to " + replicas + " replicas");
             String body = readResponseBody(getConn);
             body = body.replaceFirst("\"replicas\":\\d+", "\"replicas\":" + replicas);
             HttpsURLConnection putConn = openConnection("PUT", path);
@@ -223,7 +229,7 @@ public class KubernetesHelper {
             if (code >= 400) {
                 throw new RuntimeException("Failed to scale WildFlyServer " + name + ": HTTP " + code + " " + readResponseBody(putConn));
             }
-            log.info("Scale WildFlyServer response: " + code);
+            log.info("Scaled " + name + " via WildFlyServer CR (HTTP " + code + ")");
             return;
         }
     }

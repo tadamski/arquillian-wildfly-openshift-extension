@@ -95,7 +95,7 @@ public class JdbcTxStoreRecoveryTestCase {
         } catch (Exception ignored) {}
         try {
             // CR-only; the operator owns the StatefulSet.
-            KubernetesHelper.scaleWildFlyServer(NS, DEPLOYMENT, 2);
+            KubernetesHelper.scaleDeployment(NS, DEPLOYMENT, 2);
             KubernetesHelper.waitForStatefulSetReady(NS, DEPLOYMENT, 2, 300_000);
         } catch (Exception ignored) {}
     }
