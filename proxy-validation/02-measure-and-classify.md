@@ -1,102 +1,143 @@
-# 02 — Run the suite in all three modes and classify every anomaly
+# 02 — Measure what strict routing buys, cheaply
 
-> Requires `01`. Read `/home/tomek/workspace/wildfly-cloud-ejb-conformance/proxy-validation/README.md` §2 and §3 before starting — the classification scheme is the
-> whole point of this task, and getting it wrong wastes three hours of runs.
+> Requires `01`. Read `/home/tomek/workspace/wildfly-cloud-ejb-conformance/proxy-validation/README.md`
+> §2 and §3 first — the classification scheme is the whole point, and getting it wrong wastes runs.
 
 ## Goal
 
-Produce the evidence that answers: **does a non-strict proxy ever cause a request to be *served* by
-the wrong pod?**
+Answer: **does a non-strict proxy ever cause a request to be *served* by the wrong pod?**
 
-A test failing is not the finding. A request being served by a pod other than the one its token
+A test failing is not the finding. A request **served** by a pod other than the one its token
 names is the finding.
 
-## Steps
+## Budget — read this before planning anything
 
-1. **Capture every run to a file.** Three full runs, ~1 hour each. Do not run them concurrently.
+One full suite run is **over an hour**. Running 106 tests × 3 modes for statistics is not
+acceptable and is not what this task asks for. The work is staged so that **the cheap stage may
+make the expensive one unnecessary**:
 
-   ```bash
-   mkdir -p /tmp/proxyval
-   for M in strict sticky roundrobin; do
-     mvn clean test -Pin-cluster -Pprovisioner-helm -Dwildfly.proxy.mode=$M 2>&1 \
-       | tee /tmp/proxyval/$M.log
-   done
+| Phase | Cost | Answers |
+|---|---|---|
+| **A. Direct probe** | ~10 min | token-bearing requests — the majority case |
+| **B. Targeted subset** | ~30 min | the token-less window, which a probe cannot reach |
+| **C. Full run** | ~1 h | **only if A or B finds an unsafe delivery** |
+
+We already have the `strict` baseline from gate `06`
+(`/home/tomek/workspace/wildfly-cloud-ejb-conformance/queue/06-GATE-conformance-without-operator.md`
+— 105/106). **Do not re-run `strict` for the full suite.** It is the known control.
+
+---
+
+## Phase A — direct probe (do this first)
+
+The core question does not need the conformance suite at all. A loop of HTTP requests carrying a
+deliberately wrong affinity token answers it directly.
+
+1. Deploy 3 pods under each mode (`strict`, `sticky`, `roundrobin`) using the normal chart install.
+2. From inside a pod in the namespace, send ~100 requests to the proxy, each carrying a token
+   naming a **specific** pod:
+
+   ```
+   Cookie: JSESSIONID=probe-<n>.service-1
+   StrictStickinessHost: service-1
    ```
 
-2. **Capture the HAProxy logs too** — they are the primary detector and they are lost when the pod
-   is torn down. Before each run ends, or by streaming during it:
+   against `http://service-proxy.wildfly-testsuite.svc.cluster.local:8080/wildfly-services/...`
 
-   ```bash
-   oc logs -n wildfly-testsuite deploy/service-proxy  --tail=-1 > /tmp/proxyval/$M-proxy-service.log
-   oc logs -n wildfly-testsuite deploy/backend-proxy  --tail=-1 > /tmp/proxyval/$M-proxy-backend.log
-   ```
+3. For each response record: HTTP status, and the `StrictStickinessHost` **response** header — that
+   names the pod that actually handled it.
+4. Classify each as: served by `service-1` ✅ / 503 ✅ safe / `StrictStickinessResult: failed` ✅
+   safe / **served by a different pod ❌ the finding**.
+5. Repeat with a token naming a pod that does **not** exist (`service-7`) — the unknown-token path.
+6. Repeat while deleting `service-1` mid-loop — the pod-disappears path.
 
-   Streaming with `oc logs -f ... &` during the run is more reliable than trying to grab them at
-   the end. **If you lose these, the run has to be repeated** — budget for capturing them properly
-   the first time.
+Cross-check every classification against the HAProxy `backend/server` field.
 
-3. **Count the totals correctly.** Two surefire executions per run, 93 then 13:
+**If Phase A shows zero unsafe deliveries in all three modes**, the in-server check is holding for
+every token-bearing request, and the only remaining exposure is the token-less window. Say so and
+move to Phase B knowing exactly what you are looking for.
 
-   ```bash
-   grep -E "^\[INFO\] Tests run:|^\[ERROR\] Tests run:" /tmp/proxyval/$M.log | grep -v "in org"
-   ```
+---
 
-4. **Classify every anomaly** into exactly one bucket from `/home/tomek/workspace/wildfly-cloud-ejb-conformance/proxy-validation/README.md` §2. For each failing test, state
-   which bucket and the evidence:
+## Phase B — targeted subset, `sticky` only
 
-   - *served by the right pod* — not an anomaly
-   - *503 from the proxy* — safe; HAProxy log shows `<NOSRV>` or the server DOWN
-   - *`StrictStickinessResult: failed`* — safe; the in-server check fired
-   - *timeout* — availability only
-   - ***served by a pod other than the token names*** — **the finding**
+The in-server check only fires when the client sent `StrictStickinessHost`. It does **not** send it
+on the first call of a transaction (before a pin exists) or in hint-mode SFSB. Only tests that
+exercise multi-invocation affinity can detect a problem there.
 
-5. **Hunt specifically for unsafe deliveries.** From the HAProxy logs, find every request where a
-   token was present and `backend/server` names a different pod, and the response was not 503:
+Run **only these classes**, and only in `sticky` mode (the realistic cloud-LB case):
 
-   ```bash
-   grep -E "be_[a-z]+-[0-9]+/" /tmp/proxyval/sticky-proxy-service.log | head -50
-   ```
+```bash
+mvn clean test -Pin-cluster -Pprovisioner-helm -Dwildfly.proxy.mode=sticky -Dtest=\
+TransactionAffinityStatefulTestCase,\
+TxAffinityAndReleaseTestCase,\
+CrossServiceTransactionTestCase,\
+SequentialTxIndependenceTestCase,\
+SessionSurvivesTxCommitTestCase,\
+StatefulStickinessTestCase,\
+StatefulInvocationTestCase,\
+SfsbConcurrentAccessTestCase,\
+MixedBeanAffinityTestCase,\
+ObfuscatedRouteTestCase,\
+StatelessDistributionTestCase,\
+EjbForwardingTestCase,\
+CrossDeploymentLookupTestCase
+```
 
-   For the `sticky` and `roundrobin` modes, also look for requests served with **no** token — the
-   first call of a transaction and hint-mode SFSB are where an unsafe delivery can hide, because
-   the in-server check does not fire there (`/home/tomek/workspace/wildfly-cloud-ejb-conformance/proxy-validation/README.md` §2). The HAProxy log cannot classify those; only
-   the tests' own assertions can.
+Rationale for the selection — state it in your Result so the choice can be reviewed:
+**transaction affinity**, **SFSB affinity**, and **routing** are the only three families whose
+behaviour depends on which pod serves a request. Security, async, singleton, timeouts, exception
+handling and the recovery tests do not discriminate between pods, so running them tells us nothing
+about routing and costs most of the hour.
 
-6. **Cross-check against the known-unstable list** in `/home/tomek/workspace/wildfly-cloud-ejb-conformance/queue/README.md` §6 before calling
-   anything a finding. `ObfuscatedRouteTestCase`, `RollingRestartTestCase`,
-   `TransactionAffinityStatefulTestCase` under Helm, and the intermittent `helm exited 1` are all
-   already-known noise.
+`roundrobin` is **not** run as a suite — Phase A establishes it as the lower bound.
 
-7. Build the comparison table: for each of the 106 tests, pass/fail in each of the three modes.
-   The set `{passes under strict, fails under sticky}` is the answer to "what does strict routing
-   actually buy".
+Capture the HAProxy logs by **streaming during the run**; they vanish with the pod:
+
+```bash
+oc logs -f -n wildfly-testsuite deploy/service-proxy > /tmp/proxyval/sticky-proxy-service.log &
+oc logs -f -n wildfly-testsuite deploy/backend-proxy > /tmp/proxyval/sticky-proxy-backend.log &
+```
+
+Compare pass/fail against the `strict` results for the same classes from gate `06`.
+
+---
+
+## Phase C — full run, only on a trigger
+
+Run the full suite in `sticky` mode **only if** Phase A or B found an unsafe delivery, and then
+only to establish its blast radius. If both phases are clean, a full run adds an hour and no
+information — say so and stop.
+
+---
 
 ## Acceptance
 
-- Three full runs captured, with their HAProxy logs.
-- A per-test pass/fail table across the three modes.
-- **Every** anomaly classified into exactly one `/home/tomek/workspace/wildfly-cloud-ejb-conformance/proxy-validation/README.md` §2 bucket, with the evidence quoted.
-- An explicit, unambiguous statement: **how many unsafe deliveries were observed in each mode**,
-  with the log lines if any.
-- The list of tests that pass under `strict` and fail under `sticky` — the concrete value of strict
-  routing.
+- Phase A: the probe results for all three modes, with the unsafe-delivery count per mode.
+- Phase B: pass/fail for the selected classes under `sticky`, compared with `strict` from gate `06`,
+  and every anomaly classified into exactly one
+  `/home/tomek/workspace/wildfly-cloud-ejb-conformance/proxy-validation/README.md` §2 bucket.
+- **The headline number: unsafe deliveries observed, per mode.**
+- The list of tests that pass under `strict` and fail under `sticky` — the concrete value of
+  strict routing.
+- An explicit statement of whether Phase C was triggered, and why or why not.
 
 ## Do NOT
 
+- Run the full suite in three modes. That is what this task exists to avoid.
+- Re-run `strict` for the full suite — gate `06` is the control.
+- Repeat runs for statistics. One run per configuration. If a run is spoiled (lost logs,
+  concurrent Maven), say so and repeat that configuration only.
+- Run Maven jobs concurrently.
 - Treat a test failure as an unsafe delivery without the evidence. Most failures will be safe
-  refusals; that is the expected and interesting result.
-- Fix anything.
-- Modify test code.
-- Re-run to "get a cleaner result". One run per mode. If a run is spoiled (lost logs, concurrent
-  Maven), say so and repeat that one mode only.
+  refusals — that is the expected and interesting result.
+- Fix anything, or modify
+  `/home/tomek/workspace/wildfly-cloud-ejb-conformance/src/test/java/**`.
+- Treat a failure as a finding before checking the known-unstable list in
+  `/home/tomek/workspace/wildfly-cloud-ejb-conformance/queue/README.md` §6.
 
 ## Report
 
-Append a `## Result`:
-
-- the three test counts
-- the per-test, per-mode comparison table
-- the classification of every anomaly with evidence
-- **unsafe delivery count per mode** — the headline number
-- the "what strict routing buys" test list
-- your reading, in one paragraph: is strict routing required for correctness, or for availability?
+Append a `## Result`: the probe tables, the Phase B comparison, every anomaly classified with its
+evidence, the unsafe-delivery count per mode, the "what strict routing buys" test list, and your
+one-paragraph reading — is strict routing required for correctness, or for availability?
