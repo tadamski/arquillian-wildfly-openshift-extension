@@ -45,8 +45,39 @@ chart renders just as well.
 
 A transactional EJB invocation must reach **the exact node that holds the transaction**. Not a
 replica of it — that node. Transaction state lives in that server's Narayana transaction manager;
-it is not in a cache and it is not replicated. Send call #2 of a transaction to a different pod and
-you get `WFTXN0031 — commit not allowed on imported transaction`.
+it is not in a cache and it is not replicated.
+
+The general principle is broader than transactions, and it is worth stating in these terms because
+it is what actually decides whether affinity is needed:
+
+> **The axis is single-invocation versus multi-invocation, not local versus XA.**
+> Any interaction whose server-side state outlives one request needs affinity. A client-demarcated
+> *local* transaction spanning three calls breaks in exactly the same way an XA one does.
+
+### What actually breaks on a misroute
+
+Not one failure mode — several, with different symptoms, which is partly why this is hard to
+discuss crisply:
+
+| Case | What happens on a misroute | Recoverable? |
+|---|---|---|
+| **Multi-call transaction** | the receiving node has no branch for this Xid; it may import the transaction a second time, producing two subordinates for one global transaction with the EJB work split across them | no — silent inconsistency |
+| **Stateful session bean** (local cache) | the bean does not exist on that node → `NoSuchEJBException` | yes, loudly |
+| **Stateful session bean** (distributed cache) | the call is served against a replica, so conversational state may be stale or concurrently mutated | no — silent |
+| **Subordinate recovery callback** | the pod that prepared the branch never receives the callback; the branch stays in-doubt | no — needs manual DBA recovery |
+| **Any of the above, with our client** | server compares `StrictStickinessHost` to its own `jboss.node.name` and **refuses** rather than executing | yes — fails clean |
+
+That last row is the safety net: WildFly's own wrong-node check. It is timing-independent and does
+not depend on the proxy at all — which is why **correctness does not rest on the proxy**. See
+"second line of defence" below.
+
+**A note on `WFTXN0031`.** WFLY-22192's B2 cites "commit not allowed on imported transaction" as
+the misroute symptom. On reading the code, that message is thrown by `LocalTransaction.commit()`
+guarded by `isImported()` — i.e. "this transaction has a remote coordinator, you may not drive its
+2PC here." That is principally the **D3 constraint** (an outside-cluster client cannot act as
+coordinator), and only indirectly a misroute symptom. Treat the precise error code as *to be
+confirmed with the transaction team* rather than asserted; the failure modes in the table above do
+not depend on which code surfaces. (Question 11.)
 
 This is the distinction that matters for the whole discussion:
 
@@ -260,3 +291,14 @@ integration skeleton on our side.
     enabled** — no 22252 needed, just a non-strict configuration. The set of tests that fail is the
     precise specification of what server-side auto-correction would have to solve for EJB. **Would
     that be useful to you?** It converts this from an argument into a list.
+
+### E. For the transaction team, not clustering
+
+11. **What is the actual error surface when a transactional invocation lands on the wrong node?**
+    WFLY-22192 B2 cites `WFTXN0031` ("commit not allowed on imported transaction"), but that
+    message is guarded by `isImported()` in `LocalTransaction.commit()`, which looks like the D3
+    outside-cluster-coordinator constraint rather than a misroute symptom. We would like the
+    correct citation before the policy document states one.
+12. **When a second node imports the same global transaction** because call #2 was misrouted, what
+    is the resulting state — two subordinates for one global transaction — and how does it fail at
+    commit? This is the concrete scenario we want to describe accurately in the policy.
