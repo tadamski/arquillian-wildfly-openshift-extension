@@ -1,6 +1,6 @@
 # Strict proxy validation — is it required, and for what?
 
-This folder answers one question with evidence instead of argument:
+`/home/tomek/workspace/wildfly-cloud-ejb-conformance/proxy-validation/` answers one question with evidence instead of argument:
 
 > **How much does strict routing actually buy, and is any part of it required for *correctness*
 > rather than availability?**
