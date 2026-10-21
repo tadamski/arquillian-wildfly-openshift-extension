@@ -1,6 +1,6 @@
 # 01 — Add selectable proxy modes
 
-> Read `README.md` in this folder first. Build only; no measurement yet.
+> Read `/home/tomek/workspace/wildfly-cloud-ejb-conformance/proxy-validation/README.md` first. Build only; no measurement yet.
 
 ## Goal
 
@@ -17,8 +17,8 @@ suite can be run against each without touching test code:
 
 ## Context
 
-The strict configuration lives in `helm/wildfly-strict-proxy/templates/configmap.yaml`. The
-old pre-WFLY-22192 configuration is still in the repo at `../proxy-template.yaml` and is close to
+The strict configuration lives in `/home/tomek/workspace/wildfly-cloud-ejb-conformance/helm/wildfly-strict-proxy/templates/configmap.yaml`. The
+old pre-WFLY-22192 configuration is still in the repo at `/home/tomek/workspace/wildfly-cloud-ejb-conformance/proxy-template.yaml` and is close to
 what `sticky` should be:
 
 ```
@@ -53,11 +53,11 @@ the *directives*, not the topology.
 
 6. Keep the health check (`check port 9990 ... inter 1s fall 2 rise 2`) in all three modes, so the
    only variable is routing. Do not change the check timings — `fall 2` is correctness-critical and
-   `inter 1s` was set deliberately (see `../queue/11-*`).
+   `inter 1s` was set deliberately (see `/home/tomek/workspace/wildfly-cloud-ejb-conformance/queue/11-INVESTIGATE-suspendresume-flakiness.md`).
 
 7. Plumb the mode through to the test run: a system property (`-Dwildfly.proxy.mode=sticky`) and a
    Maven profile, mirroring how `wildfly.provisioner` already works in
-   `CloudWildFlyContainer.createProvisioner()` and the `provisioner-*` profiles in `pom.xml`.
+   `CloudWildFlyContainer.createProvisioner()` (`/home/tomek/workspace/wildfly-cloud-ejb-conformance/src/main/java/org/wildfly/cloud/ejb/arquillian/CloudWildFlyContainer.java`) and the `provisioner-*` profiles in `/home/tomek/workspace/wildfly-cloud-ejb-conformance/pom.xml`.
 
 8. Log the active mode once at startup, at INFO. Every log in task `02` must be self-identifying.
 
@@ -74,7 +74,7 @@ the *directives*, not the topology.
   ```
   They do **not** all have to pass — `roundrobin` may legitimately fail. What must be true is that
   each mode deploys, the proxy becomes Ready, and the log names the mode.
-- `git diff src/test/java/` is empty.
+- `git diff /home/tomek/workspace/wildfly-cloud-ejb-conformance/src/test/java/` is empty.
 
 ## Do NOT
 

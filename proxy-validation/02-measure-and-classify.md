@@ -1,6 +1,6 @@
 # 02 — Run the suite in all three modes and classify every anomaly
 
-> Requires `01`. Read `README.md` §2 and §3 before starting — the classification scheme is the
+> Requires `01`. Read `/home/tomek/workspace/wildfly-cloud-ejb-conformance/proxy-validation/README.md` §2 and §3 before starting — the classification scheme is the
 > whole point of this task, and getting it wrong wastes three hours of runs.
 
 ## Goal
@@ -41,7 +41,7 @@ names is the finding.
    grep -E "^\[INFO\] Tests run:|^\[ERROR\] Tests run:" /tmp/proxyval/$M.log | grep -v "in org"
    ```
 
-4. **Classify every anomaly** into exactly one bucket from README §2. For each failing test, state
+4. **Classify every anomaly** into exactly one bucket from `/home/tomek/workspace/wildfly-cloud-ejb-conformance/proxy-validation/README.md` §2. For each failing test, state
    which bucket and the evidence:
 
    - *served by the right pod* — not an anomaly
@@ -59,10 +59,10 @@ names is the finding.
 
    For the `sticky` and `roundrobin` modes, also look for requests served with **no** token — the
    first call of a transaction and hint-mode SFSB are where an unsafe delivery can hide, because
-   the in-server check does not fire there (README §2). The HAProxy log cannot classify those; only
+   the in-server check does not fire there (`/home/tomek/workspace/wildfly-cloud-ejb-conformance/proxy-validation/README.md` §2). The HAProxy log cannot classify those; only
    the tests' own assertions can.
 
-6. **Cross-check against the known-unstable list** in `../queue/README.md` §6 before calling
+6. **Cross-check against the known-unstable list** in `/home/tomek/workspace/wildfly-cloud-ejb-conformance/queue/README.md` §6 before calling
    anything a finding. `ObfuscatedRouteTestCase`, `RollingRestartTestCase`,
    `TransactionAffinityStatefulTestCase` under Helm, and the intermittent `helm exited 1` are all
    already-known noise.
@@ -75,7 +75,7 @@ names is the finding.
 
 - Three full runs captured, with their HAProxy logs.
 - A per-test pass/fail table across the three modes.
-- **Every** anomaly classified into exactly one README §2 bucket, with the evidence quoted.
+- **Every** anomaly classified into exactly one `/home/tomek/workspace/wildfly-cloud-ejb-conformance/proxy-validation/README.md` §2 bucket, with the evidence quoted.
 - An explicit, unambiguous statement: **how many unsafe deliveries were observed in each mode**,
   with the log lines if any.
 - The list of tests that pass under `strict` and fail under `sticky` — the concrete value of strict

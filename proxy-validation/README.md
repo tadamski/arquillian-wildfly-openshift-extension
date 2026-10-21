@@ -5,8 +5,8 @@ This folder answers one question with evidence instead of argument:
 > **How much does strict routing actually buy, and is any part of it required for *correctness*
 > rather than availability?**
 
-Three numbered tasks. Run them in order. Each ends with a `## Result` appended to its own file.
-Update the board in §4 as you go. **Nothing here fixes anything** — this is measurement. If you
+Three numbered tasks in `/home/tomek/workspace/wildfly-cloud-ejb-conformance/proxy-validation/`. Run them in order. Each ends with a `## Result` appended to its own file.
+Update the board in §4 of `/home/tomek/workspace/wildfly-cloud-ejb-conformance/proxy-validation/README.md` as you go. **Nothing here fixes anything** — this is measurement. If you
 find a defect, record it and keep measuring.
 
 ---
@@ -111,12 +111,12 @@ should be counted as such.
 ## 5. Rules
 
 - **Do not fix anything.** Record and continue. A defect found here is a finding, not a work item.
-- **Do not modify test code** (`src/test/java/**`). The suite is the measuring instrument; adjusting
+- **Do not modify test code** (`/home/tomek/workspace/wildfly-cloud-ejb-conformance/src/test/java/**`). The suite is the measuring instrument; adjusting
   it invalidates the measurement. If a test seems to need changing, stop and report.
 - **Do not run Maven jobs concurrently** — overlapping runs overwrite `target/surefire-reports/`
   and we have already lost evidence that way.
 - Each full run is ~1 hour. Budget for it; do not re-run speculatively.
-- Known-unstable tests are listed in `../queue/README.md` §6. Check a failure against that list
+- Known-unstable tests are listed in `/home/tomek/workspace/wildfly-cloud-ejb-conformance/queue/README.md` §6. Check a failure against that list
   before treating it as a finding.
 - The executed-test count is **106** — two surefire executions, 93 then 13. The last block printed
   is not the total.

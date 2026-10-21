@@ -5,7 +5,7 @@
 
 ## Goal
 
-Everything else in this folder asks whether a misroute can be *served*. This task asks a different
+The other tasks in `/home/tomek/workspace/wildfly-cloud-ejb-conformance/proxy-validation/` ask whether a misroute can be *served*. This task asks a different
 question, and it is the one case where refusal is **not** good enough.
 
 Top-level transaction recovery is **store-mediated**: with a shared JDBC object store and
@@ -29,7 +29,7 @@ WFLY-22192 D4 flags this as a coverage gap in the testsuite. Establish whether i
 1. **Establish whether the path is exercised at all.** Find where
    `HttpRemoteTransactionPeer` / `HttpSubordinateTransactionHandle` recovery callbacks are issued,
    and whether any test in the suite drives one. Start from
-   `../../wildfly-http-client/transaction/src/main/java/org/wildfly/httpclient/transaction/`.
+   `/home/tomek/workspace/wildfly-http-client/transaction/src/main/java/org/wildfly/httpclient/transaction/`.
    If no test exercises it, say so plainly — that is a legitimate and important answer, and it
    means the risk is theoretical today.
 
